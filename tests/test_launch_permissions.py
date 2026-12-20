@@ -69,6 +69,21 @@ def test_given_compact_codex_approval_when_building_command_then_it_is_not_bypas
     assert command[command.index("--sandbox") + 1] == "danger-full-access"
 
 
+def test_given_conflicting_codex_bypass_when_building_bare_command_then_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(codex_session, "find_thread", lambda _name: None)
+    monkeypatch.setattr("ai_cli.session_model.load_policy", lambda: None)
+    with pytest.raises(LaunchPermissionError, match="bypass conflicts"):
+        launch_engine_command._bare_engine_command(
+            "cx",
+            "myproject-1",
+            tmp_path,
+            None,
+            "--no-sandbox",
+            ["--dangerously-bypass-approvals-and-sandbox", "-aon-request"],
+            sandbox=False,
+        )
+
+
 @pytest.mark.parametrize("setting", ['approval_policy="on-request"', 'approval_policy = "on-request"'])
 def test_given_codex_config_approval_when_building_command_then_it_is_not_bypassed(tmp_path, monkeypatch, setting):
     monkeypatch.setattr(codex_session, "find_thread", lambda _name: None)

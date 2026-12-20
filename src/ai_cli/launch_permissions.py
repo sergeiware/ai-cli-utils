@@ -605,11 +605,15 @@ def split_codex_policy_config(args: Sequence[str]) -> tuple[dict[str, str], list
 def codex_permission_flags(*, sandbox: bool, extra_args: Sequence[str] = ()) -> list[str]:
     """Return Codex permission flags unless ``extra_args`` already selects one."""
     present = _present_flags(extra_args)
-    if present & {"--dangerously-bypass-approvals-and-sandbox", "--sandbox", "-s"}:
-        return []
     policy, _ = split_codex_policy_config(extra_args)
     selected_sandbox, _ = split_codex_sandbox(extra_args)
     approval, _ = split_codex_approval(extra_args)
+    if "--dangerously-bypass-approvals-and-sandbox" in present:
+        if approval is not None or selected_sandbox is not None or policy:
+            raise LaunchPermissionError("Codex bypass conflicts with explicit permission overrides")
+        return []
+    if present & {"--sandbox", "-s"}:
+        return []
     if "sandbox_mode" in policy or selected_sandbox is not None:
         return []
     if approval is not None or present & {"--ask-for-approval", "-a"} or "approval_policy" in policy:
