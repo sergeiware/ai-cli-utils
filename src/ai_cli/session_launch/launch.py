@@ -720,8 +720,13 @@ def _check_engine_prerequisites(
         if pi_warning:
             reporter.warning("mode", pi_warning)
     if engine == "cx" and not shutil.which("codex"):
-        reporter.error("request", "codex executable not found on PATH. Install Codex, then retry.")
-        sys.exit(1)
+        user_bin = str(Path.home() / ".local" / "bin")
+        if shutil.which("codex", path=user_bin):
+            current_path = os.environ.get("PATH", "")
+            os.environ["PATH"] = os.pathsep.join(filter(None, (current_path, user_bin)))
+        else:
+            reporter.error("request", "codex executable not found on PATH. Install Codex, then retry.")
+            sys.exit(1)
     if engine == "g":
         try:
             _agy_session.validate_launch_args([*agy_argv[1:], *extra_args])
