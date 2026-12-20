@@ -361,11 +361,11 @@ def _own_name_relabel(repo_root: Path, old: str, new: str) -> tuple[str, str] | 
     except (_session_naming.HostAliasError, _config.ProjectPrefixError):
         return None
     before, after = migrate_names.split_title(old, stem), migrate_names.split_title(new, stem)
-    if before is None or after is None or after.stem != stem or not after.label:
+    if before is None or after is None or after.stem != stem:
         return None
     if before.tail != after.tail or not after.tail.isalpha() or before.label == after.label:
         return None
-    return after.tail, after.label
+    return after.tail, after.label or ""
 
 
 def _migrate_progress(line: str) -> None:
@@ -441,7 +441,7 @@ def _migrate_one_to_name(
         if own and own.get("title") == old and _session_naming.machine_identity(host).holds(own):
             slot = replace(slot, label=own.get("label"))
         if label is not None:
-            slot = replace(slot, label=label)
+            slot = replace(slot, label=label or None)
         migrate_names.bounded_max_length(max_length, snapshot.policy)
     except (_session_naming.HostAliasError, _config.ProjectPrefixError, _names.RegistryError) as exc:
         _out.error(Tag.MIGRATE, "migrate", f"{exc}")

@@ -769,6 +769,28 @@ def test_given_a_first_named_session_when_migrated_to_a_new_label_with_the_same_
     assert (assignees["TST-1"], assignees["TST-2"]) == (new, new)
 
 
+def test_given_a_labelled_session_when_migrated_to_its_plain_name_then_the_name_and_work_follow(fleet):
+    repo = fleet.slot["repo"]
+    numbered, old, new = f"{STEM}-review-3", f"{STEM}-review-ada", f"{STEM}-ada"
+    assert migrate(fleet, OLD, numbered)[0] == 0
+    assert migrate(fleet, numbered, "--to-name", "ada")[0] == 0
+    before = fleet.rows()["ada"]
+
+    code, out, err = migrate(fleet, old, new, "--dry-run")
+    assert code == 0, out + err
+    assert fleet.rows()["ada"] == before
+    assert (repo / ".worktrees" / old).is_dir()
+
+    code, out, err = migrate(fleet, old, new)
+    assert code == 0, out + err
+    assert (repo / ".worktrees" / new / "uncommitted.txt").read_text(encoding="utf-8") == "work in progress\n"
+    assert not (repo / ".worktrees" / old).exists()
+    row = fleet.rows()["ada"]
+    assert row["title"] == new
+    assert not row["label"]
+    assert row["reserved_at"] == before["reserved_at"]
+
+
 def test_given_a_first_named_session_when_migrated_to_another_first_name_by_hand_then_it_is_still_refused(fleet):
     repo = fleet.slot["repo"]
     assert migrate(fleet, OLD, f"{STEM}-firstmate-3")[0] == 0
