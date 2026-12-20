@@ -913,7 +913,15 @@ def resume_model_flags(thread_id: str, extra_args: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from .launch_permissions import codex_permission_config, codex_permission_flags, codex_workspace_config
+    from .launch_permissions import (
+        LaunchPermissionError,
+        codex_permission_config,
+        codex_permission_flags,
+        codex_workspace_config,
+        split_codex_approval,
+        split_codex_policy_config,
+        split_codex_sandbox,
+    )
 
     raw = list(sys.argv[1:] if argv is None else argv)
     with slot_writer_recovery.trampoline_launch_log() as close_launch_log:
@@ -951,6 +959,9 @@ def main(argv: list[str] | None = None) -> int:
             match = re.fullmatch(r"codex-cli ([0-9.]+)\s*", version.stdout) if version.returncode == 0 else None
             session_name = os.environ.get(SESSION_NAME_ENV, "").strip() or None
             perm_flags = codex_permission_flags(sandbox=sandbox, extra_args=extra_args)
+            server_config = (
+                codex_permission_config(sandbox=sandbox, extra_args=extra_args) if args[0] == "launch" else []
+            )
             workspace = (
                 codex_workspace_config(Path(args[2]), session_name)
                 if args[0] == "launch" and sandbox and perm_flags
@@ -977,9 +988,7 @@ def main(argv: list[str] | None = None) -> int:
                     start(Path(record))
                 except ControlBridgeUnavailableError as exc:
                     raise IdentityError(str(exc)) from exc
-                attached = _publisher_attach(
-                    args[3], config, [*codex_permission_config(sandbox=sandbox, extra_args=extra_args), *workspace]
-                )
+                attached = _publisher_attach(args[3], config, [*server_config, *workspace])
                 own = attached or exclusive_process_flags()
                 local_permissions = [] if attached else [*perm_flags, *workspace]
                 saved_flags = resume_model_flags(target, extra_args) if target != "new" else []
@@ -988,7 +997,21 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 command = ["codex", "-c", config, *UPDATE_CHECK_OFF, *local_permissions, *model_flags]
                 command.extend(["resume", *own, target] if target != "new" else own)
-                command.extend(extra_args)
+                if attached:
+                    _, tui_args = split_codex_policy_config(extra_args)
+                    _, tui_args = split_codex_approval(tui_args)
+                    _, tui_args = split_codex_sandbox(tui_args)
+                    if "--" in tui_args:
+                        boundary = tui_args.index("--")
+                        prefix, suffix = tui_args[:boundary], tui_args[boundary:]
+                    else:
+                        prefix, suffix = tui_args, []
+                    tui_args = [
+                        token for token in prefix if token != "--dangerously-bypass-approvals-and-sandbox"
+                    ] + suffix
+                    command.extend(tui_args)
+                else:
+                    command.extend(extra_args)
                 prompt = _take_prompt()
                 if prompt:
                     command.append(prompt)
@@ -1002,6 +1025,9 @@ def main(argv: list[str] | None = None) -> int:
             output.raw(Untagged.INTERNAL_REPLY, config)
             output.raw(Untagged.INTERNAL_REPLY, record)
             output.raw(Untagged.INTERNAL_REPLY, token)
+        except LaunchPermissionError as exc:
+            output.error(output.Tag.SESSION, "session", f"Codex permission options: {exc}")
+            return 76 if raw[:1] == ["launch"] else 1
         except IdentityError as exc:
             output.error(output.Tag.SESSION, "session", f"Codex identity unknown: {exc}")
             return 76 if raw[:1] == ["launch"] else 1

@@ -85,6 +85,127 @@ def test_given_publisher_attach_and_sandbox_when_resuming_then_server_is_sandbox
     assert server_config == ["-c", 'sandbox_mode="workspace-write"']
 
 
+@pytest.mark.parametrize("flag", ["-a", "--ask-for-approval"])
+def test_given_approval_override_when_attached_then_server_receives_it_and_tui_does_not(launched, flag):
+    command, server_config = launched(
+        attach=REMOTE,
+        thread="11111111-2222-3333-4444-555555555555",
+        extra=[flag, "on-request"],
+    )
+
+    assert flag not in command
+    assert server_config == ["-c", 'approval_policy="on-request"', "-c", 'sandbox_mode="danger-full-access"']
+
+
+def test_given_approval_and_sandbox_overrides_when_attached_then_server_receives_both(launched):
+    command, server_config = launched(
+        attach=REMOTE,
+        thread="11111111-2222-3333-4444-555555555555",
+        extra=["-a", "on-request", "--sandbox", "read-only"],
+    )
+
+    assert "-a" not in command and "--sandbox" not in command
+    assert server_config == ["-c", 'approval_policy="on-request"', "-c", 'sandbox_mode="read-only"']
+
+
+@pytest.mark.parametrize(
+    ("approval", "sandbox"),
+    [("-a=on-request", "-s=read-only"), ("--ask-for-approval=on-request", "--sandbox=read-only")],
+)
+def test_given_equals_form_overrides_when_attached_then_server_receives_both(launched, approval, sandbox):
+    command, server_config = launched(
+        attach=REMOTE,
+        thread="11111111-2222-3333-4444-555555555555",
+        extra=[approval, sandbox],
+    )
+
+    assert approval not in command and sandbox not in command
+    assert server_config == ["-c", 'approval_policy="on-request"', "-c", 'sandbox_mode="read-only"']
+
+
+def test_given_config_overrides_when_attached_then_server_receives_both(launched):
+    command, server_config = launched(
+        attach=REMOTE,
+        thread="11111111-2222-3333-4444-555555555555",
+        extra=["-c", 'approval_policy="on-request"', "-c", 'sandbox_mode="read-only"'],
+    )
+
+    assert 'approval_policy="on-request"' not in command
+    assert 'sandbox_mode="read-only"' not in command
+    assert server_config == ["-c", 'approval_policy="on-request"', "-c", 'sandbox_mode="read-only"']
+
+
+def test_given_structured_approval_config_when_attached_then_server_receives_original_value(launched):
+    value = "approval_policy={ reject = { sandbox_approval = true } }"
+    command, server_config = launched(
+        attach=REMOTE,
+        thread="11111111-2222-3333-4444-555555555555",
+        extra=["-c", value],
+    )
+
+    assert value not in command
+    assert server_config == ["-c", value, "-c", 'sandbox_mode="danger-full-access"']
+
+
+def test_given_empty_sandbox_override_when_attached_then_it_is_not_replaced_by_full_access(launched):
+    command, server_config = launched(
+        attach=REMOTE,
+        thread="11111111-2222-3333-4444-555555555555",
+        extra=["-a", "on-request", "--sandbox="],
+    )
+
+    assert "--sandbox=" not in command
+    assert server_config == ["-c", 'approval_policy="on-request"', "-c", 'sandbox_mode=""']
+
+
+def test_given_explicit_bypass_when_attached_then_server_receives_it(launched):
+    command, server_config = launched(
+        attach=REMOTE,
+        thread="11111111-2222-3333-4444-555555555555",
+        extra=[UNLOCKED],
+        sandbox=True,
+    )
+
+    assert UNLOCKED not in command
+    assert server_config == ["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"']
+
+
+def test_given_conflicting_bypass_and_approval_when_configuring_server_then_refused():
+    """The policy boundary must reject contradictory overrides before server attach."""
+    with pytest.raises(launch_permissions.LaunchPermissionError, match="conflict"):
+        launch_permissions.codex_permission_config(sandbox=False, extra_args=[UNLOCKED, "-a", "on-request"])
+
+
+def test_given_duplicate_approval_options_when_configuring_server_then_refused():
+    """Duplicate options must not silently select a weaker approval policy."""
+    with pytest.raises(launch_permissions.LaunchPermissionError, match="duplicate"):
+        launch_permissions.codex_permission_config(sandbox=False, extra_args=["-a", "on-request", "-a", "never"])
+
+
+def test_given_conflicting_permissions_when_launching_then_refuses_before_slot_creation(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout="codex-cli 0.174.0\n")
+    )
+    monkeypatch.setattr(codex_session, "prepare", lambda *a, **k: pytest.fail("slot must not be created"))
+    result = codex_session.main(
+        ["launch", str(tmp_path), str(tmp_path), "session-1", "false", "tmux", "--", UNLOCKED, "-a", "on-request"]
+    )
+
+    assert result == 76
+    assert "conflicts" in capsys.readouterr().err
+
+
+def test_given_prompt_after_separator_when_attached_then_permission_words_remain_prompt(launched):
+    command, server_config = launched(
+        attach=REMOTE,
+        thread="11111111-2222-3333-4444-555555555555",
+        extra=["--", "-a", "on-request", "--sandbox", "read-only", UNLOCKED],
+    )
+
+    assert command[-6:] == ["--", "-a", "on-request", "--sandbox", "read-only", UNLOCKED]
+    assert server_config == ["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"']
+
+
 def test_given_no_publisher_when_resuming_a_thread_then_permission_flags_stay_on_the_command(launched):
     command, _ = launched(attach=None, thread="11111111-2222-3333-4444-555555555555")
     assert UNLOCKED in command and command.index(UNLOCKED) < command.index("resume")
