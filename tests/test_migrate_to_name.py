@@ -35,6 +35,17 @@ def fleet(tmp_path, monkeypatch, slot):  # noqa: F811
     return fleet
 
 
+@pytest.fixture
+def example_fleet(tmp_path, monkeypatch, slot):  # noqa: F811
+    (tmp_path / "fleet").mkdir()
+    fleet = build_fleet(tmp_path / "fleet", monkeypatch, names=["qzx"])
+    monkeypatch.setattr("ai_cli.session._tmux_session_names", list)
+    monkeypatch.setattr("ai_cli.session_migrate_cli._migration_stem", lambda repo_root: STEM)
+    monkeypatch.setattr("ai_cli.session_naming.resolve_host_alias", lambda: "box")
+    fleet.slot = slot
+    return fleet
+
+
 def migrate(fleet, *args):
     with patch("ai_cli.config._get_projects_dir", return_value=fleet.projects):
         return run_cli(["ai", "migrate-session", *args, "-r", str(fleet.slot["repo"]), "-y"])
@@ -769,26 +780,80 @@ def test_given_a_first_named_session_when_migrated_to_a_new_label_with_the_same_
     assert (assignees["TST-1"], assignees["TST-2"]) == (new, new)
 
 
-def test_given_a_labelled_session_when_migrated_to_its_plain_name_then_the_name_and_work_follow(fleet):
+def test_given_a_labelled_session_when_migrated_to_its_plain_name_then_the_name_and_work_follow(example_fleet):
+    fleet = example_fleet
     repo = fleet.slot["repo"]
-    numbered, old, new = f"{STEM}-review-3", f"{STEM}-review-ada", f"{STEM}-ada"
+    numbered, old, new = f"{STEM}-review-3", f"{STEM}-review-qzx", f"{STEM}-qzx"
     assert migrate(fleet, OLD, numbered)[0] == 0
-    assert migrate(fleet, numbered, "--to-name", "ada")[0] == 0
-    before = fleet.rows()["ada"]
+    code, out, err = migrate(fleet, numbered, "--to-name", "qzx")
+    assert code == 0, out + err
+    before = fleet.rows()["qzx"]
 
     code, out, err = migrate(fleet, old, new, "--dry-run")
     assert code == 0, out + err
-    assert fleet.rows()["ada"] == before
+    assert fleet.rows()["qzx"] == before
     assert (repo / ".worktrees" / old).is_dir()
 
     code, out, err = migrate(fleet, old, new)
     assert code == 0, out + err
     assert (repo / ".worktrees" / new / "uncommitted.txt").read_text(encoding="utf-8") == "work in progress\n"
     assert not (repo / ".worktrees" / old).exists()
-    row = fleet.rows()["ada"]
+    row = fleet.rows()["qzx"]
     assert row["title"] == new
     assert not row["label"]
     assert row["reserved_at"] == before["reserved_at"]
+
+
+@pytest.mark.parametrize("boundary", ["intent-committed", "between-artifact-moves", "rename-finished"])
+def test_given_label_removal_interrupted_when_retried_then_the_same_migration_finishes(
+    example_fleet, monkeypatch, boundary
+):
+    fleet = example_fleet
+    repo = fleet.slot["repo"]
+    numbered, old, new = f"{STEM}-review-3", f"{STEM}-review-qzx", f"{STEM}-qzx"
+    assert migrate(fleet, OLD, numbered)[0] == 0
+    assert migrate(fleet, numbered, "--to-name", "qzx")[0] == 0
+    reserved_at = fleet.rows()["qzx"]["reserved_at"]
+    killed = []
+    if boundary == "between-artifact-moves":
+        import shutil
+
+        real_move = shutil.move
+        moved = []
+
+        def die_between_moves(source, dest, *args, **kwargs):
+            if not killed and old in str(source):
+                if moved:
+                    killed.append(boundary)
+                    raise _Killed
+                moved.append(str(source))
+            return real_move(source, dest, *args, **kwargs)
+
+        monkeypatch.setattr(shutil, "move", die_between_moves)
+    else:
+        seam = "_migrate_session_for_names" if boundary == "intent-committed" else "_complete_migration_for_names"
+        real = getattr(session_migrate_cli, seam)
+
+        def die_once(*args, **kwargs):
+            if not killed and not kwargs.get("dry_run"):
+                killed.append(boundary)
+                raise _Killed
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(session_migrate_cli, seam, die_once)
+    with pytest.raises(_Killed):
+        migrate(fleet, old, new)
+    assert killed == [boundary]
+    assert json.loads(fleet.file(f"migrations/{old}.json"))["status"] == "intent"
+
+    code, out, err = migrate(fleet, old, new)
+
+    assert code == 0, out + err
+    row = fleet.rows()["qzx"]
+    assert (row["title"], row["state"], row["label"], row["reserved_at"]) == (new, "active", None, reserved_at)
+    assert json.loads(fleet.file(f"migrations/{old}.json"))["status"] == "complete"
+    assert (repo / ".worktrees" / new / "uncommitted.txt").read_text(encoding="utf-8") == "work in progress\n"
+    assert not (repo / ".worktrees" / old).exists()
 
 
 def test_given_a_first_named_session_when_migrated_to_another_first_name_by_hand_then_it_is_still_refused(fleet):
