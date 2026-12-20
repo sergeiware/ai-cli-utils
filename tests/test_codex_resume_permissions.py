@@ -110,7 +110,11 @@ def test_given_approval_and_sandbox_overrides_when_attached_then_server_receives
 
 @pytest.mark.parametrize(
     ("approval", "sandbox"),
-    [("-a=on-request", "-s=read-only"), ("--ask-for-approval=on-request", "--sandbox=read-only")],
+    [
+        ("-a=on-request", "-s=read-only"),
+        ("--ask-for-approval=on-request", "--sandbox=read-only"),
+        ("-aon-request", "-sread-only"),
+    ],
 )
 def test_given_equals_form_overrides_when_attached_then_server_receives_both(launched, approval, sandbox):
     command, server_config = launched(
@@ -132,6 +136,17 @@ def test_given_config_overrides_when_attached_then_server_receives_both(launched
 
     assert 'approval_policy="on-request"' not in command
     assert 'sandbox_mode="read-only"' not in command
+    assert server_config == ["-c", 'approval_policy="on-request"', "-c", 'sandbox_mode="read-only"']
+
+
+def test_given_compact_config_overrides_when_attached_then_server_receives_both(launched):
+    approval = '-capproval_policy="on-request"'
+    sandbox = '-csandbox_mode="read-only"'
+    command, server_config = launched(
+        attach=REMOTE, thread="11111111-2222-3333-4444-555555555555", extra=[approval, sandbox]
+    )
+
+    assert approval not in command and sandbox not in command
     assert server_config == ["-c", 'approval_policy="on-request"', "-c", 'sandbox_mode="read-only"']
 
 

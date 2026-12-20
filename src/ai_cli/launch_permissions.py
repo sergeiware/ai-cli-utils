@@ -526,6 +526,12 @@ def split_codex_approval(args: Sequence[str]) -> tuple[str | None, list[str]]:
             approval = token.partition("=")[2]
             index += 1
             continue
+        if token.startswith("-a") and not token.startswith("--") and len(token) > 2:
+            if approval is not None:
+                raise LaunchPermissionError("duplicate Codex approval options")
+            approval = token[2:]
+            index += 1
+            continue
         result.append(token)
         index += 1
     return approval, result
@@ -553,6 +559,12 @@ def split_codex_sandbox(args: Sequence[str]) -> tuple[str | None, list[str]]:
             selected = token.partition("=")[2]
             index += 1
             continue
+        if token.startswith("-s") and not token.startswith("--") and len(token) > 2:
+            if selected is not None:
+                raise LaunchPermissionError("duplicate Codex sandbox options")
+            selected = token[2:]
+            index += 1
+            continue
         result.append(token)
         index += 1
     return selected, result
@@ -569,7 +581,14 @@ def split_codex_policy_config(args: Sequence[str]) -> tuple[dict[str, str], list
             result.extend(args[index:])
             break
         separate = token in {"-c", "--config"} and index + 1 < len(args)
-        raw = args[index + 1] if separate else token.removeprefix("--config=") if token.startswith("--config=") else ""
+        if separate:
+            raw = args[index + 1]
+        elif token.startswith("--config="):
+            raw = token.removeprefix("--config=")
+        elif token.startswith("-c") and len(token) > 2:
+            raw = token[2:].removeprefix("=")
+        else:
+            raw = ""
         key, equals, value = raw.partition("=")
         key = key.strip()
         if equals and key in {"approval_policy", "sandbox_mode"}:
@@ -589,9 +608,11 @@ def codex_permission_flags(*, sandbox: bool, extra_args: Sequence[str] = ()) -> 
     if present & {"--dangerously-bypass-approvals-and-sandbox", "--sandbox", "-s"}:
         return []
     policy, _ = split_codex_policy_config(extra_args)
-    if "sandbox_mode" in policy:
+    selected_sandbox, _ = split_codex_sandbox(extra_args)
+    approval, _ = split_codex_approval(extra_args)
+    if "sandbox_mode" in policy or selected_sandbox is not None:
         return []
-    if present & {"--ask-for-approval", "-a"} or "approval_policy" in policy:
+    if approval is not None or present & {"--ask-for-approval", "-a"} or "approval_policy" in policy:
         return ["--sandbox", "workspace-write" if sandbox else "danger-full-access"]
     return list(CODEX_SANDBOX_FLAGS if sandbox else CODEX_UNLOCKED_FLAGS)
 
