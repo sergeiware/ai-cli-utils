@@ -198,7 +198,6 @@ reason = "the root conftest fails a test whose canonical-worktree registry could
 [[conftest_guards]]
 name = "launch-handoff-environment-isolation"
 units = [
-    "_isolate_launch_reexec_marker",
     "_isolate_launch_handoff_environment",
     "_launch_handoff_environment",
 ]
@@ -206,8 +205,9 @@ tests = [
     "tests/test_launch_environment_isolation.py",
     "tests/test_launch_reexec_isolation.py",
     "tests/test_launch_reporter.py",
+    "tests/test_codex_environment_boundary.py",
 ]
-reason = "the root conftest records each variable a launch rewrites in its own environment before its hand-off, so teardown restores it; a test body sees the environment it saw before, and these tests run each rewriting launch path and then a reader in one serial inner session (D-17)"
+reason = "the root conftest restores launch handoff variables after each test and clears inherited Codex identity at test entry; these tests exercise launch paths, independent test isolation and local overrides. Because clearing identity affects every test, validate changes with a full suite as well as this focused selection (D-17)"
 
 [[conftest_guards]]
 name = "killed-run-state-roots"
