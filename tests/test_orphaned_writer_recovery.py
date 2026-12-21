@@ -21,7 +21,7 @@ from ai_cli import agy_session, codex_session, launch_logging, output
 from ai_cli.process_probe import probe_for
 from ai_cli.session_launch import launch as session_launch
 
-pytestmark = pytest.mark.usefixtures("refuse_the_hosts_naming_registry", "isolated_codex_launch_identity")
+pytestmark = pytest.mark.usefixtures("refuse_the_hosts_naming_registry")
 
 CONV_1 = "11111111-2222-4333-8444-555555555555"
 THREAD_1 = "22222222-3333-4444-8555-666666666666"

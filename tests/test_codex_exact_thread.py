@@ -14,8 +14,6 @@ import pytest
 
 from ai_cli.session_script import get_engine_script
 
-pytestmark = pytest.mark.usefixtures("isolated_codex_launch_identity")
-
 THREAD = "11111111-2222-4333-8444-555555555555"
 NEWER = "66666666-7777-4888-8999-000000000000"
 SLOT = "cx-myproject-1"
