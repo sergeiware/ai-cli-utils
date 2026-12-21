@@ -2969,15 +2969,6 @@ def _launch_handoff_environment() -> tuple[str, ...]:
     )
 
 
-@pytest.fixture
-def isolated_codex_launch_identity(monkeypatch):
-    """Start a launcher test without the invoking session's Codex identity."""
-    from ai_cli import codex_session
-
-    for name in (codex_session.SLOT_RECORD_ENV, codex_session.LAUNCH_TOKEN_ENV, codex_session.ATTACHED_ENV):
-        monkeypatch.delenv(name, raising=False)
-
-
 @pytest.fixture(autouse=True)
 def _isolate_launch_handoff_environment(monkeypatch):
     """No test sees, or leaves behind, what a launch wrote into its own environment.
@@ -2989,10 +2980,16 @@ def _isolate_launch_handoff_environment(monkeypatch):
     writes, so a later test in the same worker passed or failed on test order (one launch
     announced "Continuing" instead of "Starting" after another left ``AI_CLI_LAUNCH_REEXEC``).
 
-    Only these named variables, never the whole environment: anything else a test leaves
+    Inherited Codex launch identity is removed at each test boundary; a test can set its
+    own values. The runner's environment is restored after the test. Only these named
+    variables, never the whole environment: anything else a test leaves
     changed is still a leak to fix where it lives. Setting each through ``monkeypatch``
     first records its current value, or its absence, so teardown restores it.
     """
+    from ai_cli import codex_session
+
+    for name in (codex_session.SLOT_RECORD_ENV, codex_session.LAUNCH_TOKEN_ENV, codex_session.ATTACHED_ENV):
+        monkeypatch.delenv(name, raising=False)
     for name in _launch_handoff_environment():
         if name in os.environ:
             monkeypatch.setenv(name, os.environ[name])
