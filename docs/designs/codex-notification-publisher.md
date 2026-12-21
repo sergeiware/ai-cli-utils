@@ -175,14 +175,16 @@ Failure paths. Every one of them leaves the user's session running.
 - running refused, or the app-server not answering: finish, stop the engine, launch as before.
 
 The attached app-server's `SessionStart` hook confirms only the thread recorded for that
-launch. A hook that arrives before enrollment or carries a different thread ID leaves the
-slot unchanged. Enrollment records the ID once per launch, and existing version-2 slot
-records can omit the field. Launches using `--no-daemon` retain their existing `SessionStart`
-handling for `/new` and `/resume`.
+launch. If the hook arrives before enrollment, it retries the missing-enrollment refusal for
+up to 10 seconds in the same synchronous hook process. A different thread ID or stale launch
+token is refused without retry. Enrollment records the ID once per launch, and existing
+version-2 slot records can omit the field. Launches using `--no-daemon` retain their existing
+`SessionStart` handling for `/new` and `/resume`.
 
 The singleton lookup relies on the TUI loading its thread before any other client loads one.
-An attached TUI can start a turn before the monitor enrolls. If its hook arrives too early,
-recording the thread ID later leaves a fresh slot unconfirmed until a matching hook arrives.
+If enrollment has not completed by the retry deadline, the hook refuses; recording the thread
+later still leaves the slot unconfirmed until a matching hook arrives. A lock or confirmation
+call can extend the total elapsed time beyond the retry deadline.
 
 The "Codex notifications are unavailable for this session" notice is printed at most once per
 run generation, across the agent restarts one supervisor makes. The launcher never deletes a
