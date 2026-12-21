@@ -2969,9 +2969,9 @@ def _launch_handoff_environment() -> tuple[str, ...]:
     )
 
 
-@pytest.fixture(autouse=True)
-def _strip_inherited_codex_launch_identity(monkeypatch):
-    """Each test starts without the invoking session's Codex launch identity."""
+@pytest.fixture
+def isolated_codex_launch_identity(monkeypatch):
+    """Start a launcher test without the invoking session's Codex identity."""
     from ai_cli import codex_session
 
     for name in (codex_session.SLOT_RECORD_ENV, codex_session.LAUNCH_TOKEN_ENV, codex_session.ATTACHED_ENV):
