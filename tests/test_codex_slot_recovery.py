@@ -11,6 +11,8 @@ from test_codex_exact_thread import collision as collision
 from ai_cli import codex_session as identity
 from ai_cli.process_probe import ProcessIdentity, StartTimeMatch
 
+pytestmark = pytest.mark.usefixtures("isolated_codex_launch_identity")
+
 
 class Probe:
     def __init__(self, state):
