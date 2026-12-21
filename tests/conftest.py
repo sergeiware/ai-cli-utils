@@ -2970,6 +2970,15 @@ def _launch_handoff_environment() -> tuple[str, ...]:
 
 
 @pytest.fixture(autouse=True)
+def _strip_inherited_codex_launch_identity(monkeypatch):
+    """Each test starts without the invoking session's Codex launch identity."""
+    from ai_cli import codex_session
+
+    for name in (codex_session.SLOT_RECORD_ENV, codex_session.LAUNCH_TOKEN_ENV, codex_session.ATTACHED_ENV):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_launch_handoff_environment(monkeypatch):
     """No test sees, or leaves behind, what a launch wrote into its own environment.
 
