@@ -33,6 +33,8 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 
 ### Fixed
 
+- `ai migrate-session` can remove a label while retaining the session's reserved name; interrupted
+  migrations can be retried through the existing recovery path.
 - A remote client attached to a session that `ai exit-session` ended on its owning host no longer
   quits with `usage: Error: remote exit unresolved` when it disconnects before that host finishes
   the cleanup. The client retries the owning host's cleanup for up to 30 seconds and then ends
