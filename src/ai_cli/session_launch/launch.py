@@ -723,7 +723,7 @@ def _check_engine_prerequisites(
         user_bin = str(Path.home() / ".local" / "bin")
         if shutil.which("codex", path=user_bin):
             current_path = os.environ.get("PATH", os.defpath)
-            os.environ["PATH"] = os.pathsep.join(filter(None, (current_path, user_bin)))
+            os.environ["PATH"] = os.pathsep.join((current_path, user_bin))
         else:
             reporter.error("request", "codex executable not found on PATH. Install Codex, then retry.")
             sys.exit(1)
