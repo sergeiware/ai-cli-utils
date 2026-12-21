@@ -125,6 +125,7 @@ def note(**fields):
 def hook(thread, source):
     record = Path(os.environ["AI_CLI_CODEX_SLOT_RECORD"])
     before = record.read_bytes()
+    note(hook_started=thread)
     event = {"hook_event_name": "SessionStart", "session_id": thread, "source": source,
              "cwd": os.getcwd(), "transcript_path": None}
     done = subprocess.run([sys.executable, "-m", "ai_cli.main", "internal", "codex-session-confirm"],
@@ -221,6 +222,10 @@ if "--remote" in args:
     with unix_connect(path, close_timeout=1) as tui:
         if scenario != "empty":
             start_thread(tui, tui_id)
+        if scenario in {"early-start", "early-unenrolled"}:
+            rpc(tui, "turn/start", threadId=tui_id)
+        if scenario == "early-start":
+            wait_for_refresh()
         if scenario in {"before", "after", "ambiguous"}:
             with unix_connect(path, close_timeout=1) as second:
                 if scenario == "ambiguous":
@@ -512,6 +517,34 @@ def _slot_binding(world) -> tuple[str, str | None, str | None]:
     record = world["tmp"] / "state" / "ai-cli-utils" / "sessions" / f"{SESSION}.codex.json"
     doc = json.loads(record.read_bytes())
     return doc["phase"], doc["thread_id"], doc["in_flight"].get("attached_thread_id")
+
+
+@posix_only
+def test_given_session_start_before_enrollment_when_the_thread_is_proved_then_the_slot_is_confirmed(world):
+    _write_config(world, _publisher_settings(world, {"begin": [_accepted_begin(world)], "enroll": [{"sleep": 2}]}))
+
+    launch = _launch(world, scenario="early-start")
+
+    assert launch.returncode == 0, launch.stderr
+    [hook] = [entry for entry in launch.codex if entry.get("hook_started") == TUI_THREAD]
+    [enrolled] = [entry for entry in launch.publisher if entry.get("exited") == "enroll"]
+    assert hook["t"] < enrolled["t"]
+    assert _slot_binding(world) == ("confirmed", TUI_THREAD, TUI_THREAD)
+
+
+@posix_only
+def test_given_enrollment_never_succeeds_when_session_starts_then_confirmation_refuses(world):
+    pending = {"exit": 3, "status": "pending", "reason": "thread-not-loaded"}
+    _write_config(world, _publisher_settings(world, {"begin": [_accepted_begin(world)], "enroll": [pending]}))
+
+    launch = _launch(world, scenario="early-unenrolled")
+
+    assert launch.returncode == 0, launch.stderr
+    [hook] = [entry for entry in launch.codex if entry.get("hook") == TUI_THREAD]
+    [started] = [entry for entry in launch.codex if entry.get("hook_started") == TUI_THREAD]
+    assert hook["status"] == 1
+    assert hook["t"] - started["t"] >= 9
+    assert _slot_binding(world) == ("unconfirmed", None, None)
 
 
 @posix_only

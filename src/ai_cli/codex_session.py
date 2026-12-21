@@ -59,6 +59,7 @@ PUBLISHER_ENV = "AI_CLI_CODEX_PUBLISHER"
 UPDATE_CHECK_OFF = ["-c", "check_for_update_on_startup=false"]
 """Keeps a supervised Codex from stopping at its interactive update prompt, which nothing in a detached pane can answer."""
 ATTACHED_ENV = "AI_CLI_CODEX_ATTACHED"
+ATTACHED_ENROLL_WAIT_SECONDS = 10.0
 EVENT_COMPLETION_OPTIONS = ("-E", "--event-completion")
 
 
@@ -101,6 +102,10 @@ class IdentityError(ValueError):
 
 class AttachedThreadError(IdentityError):
     """A marked hook lacks a matching enrollment for its launch."""
+
+
+class AttachedThreadPending(AttachedThreadError):
+    """The monitor has not yet identified this launch's attached thread."""
 
 
 def _thread_id(value: object) -> bool:
@@ -427,7 +432,7 @@ def confirm(path: Path, token: str, event: object) -> None:
         if ATTACHED_ENV in os.environ:
             attached = doc["in_flight"].get("attached_thread_id")
             if attached is None:
-                raise AttachedThreadError("Codex attached thread has not been enrolled")
+                raise AttachedThreadPending("Codex attached thread has not been enrolled")
             if thread != attached:
                 raise AttachedThreadError("Codex confirmation does not match the enrolled attached thread")
         if not CLIENT_VERSION.fullmatch(str(doc["in_flight"]["client_version"])):
@@ -465,7 +470,16 @@ def confirm_from_environment(args: list[str]) -> int:
         token = os.environ.get(LAUNCH_TOKEN_ENV)
         if args or not record or not token:
             raise IdentityError("missing Codex launch environment")
-        confirm(Path(record), token, json.load(sys.stdin))
+        event = json.load(sys.stdin)
+        deadline = time.monotonic() + ATTACHED_ENROLL_WAIT_SECONDS
+        while True:
+            try:
+                confirm(Path(record), token, event)
+                break
+            except AttachedThreadPending:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(min(0.05, max(0, deadline - time.monotonic())))
     except AttachedThreadError as exc:
         output.error(output.Tag.SESSION, "session", f"Codex identity unknown: {exc}.")
         return 1
