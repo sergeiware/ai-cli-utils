@@ -198,7 +198,6 @@ reason = "the root conftest fails a test whose canonical-worktree registry could
 [[conftest_guards]]
 name = "launch-handoff-environment-isolation"
 units = [
-    "_isolate_launch_reexec_marker",
     "_isolate_launch_handoff_environment",
     "_launch_handoff_environment",
 ]
