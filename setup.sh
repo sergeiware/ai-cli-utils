@@ -140,18 +140,7 @@ case "$store_path" in
 esac
 queue_config='""'
 [ ! -f .mergify.yml ] || queue_config='".mergify.yml"'
-warn "If this repository's owner is the fleet's GitHub owner, its first wt/* push is refused until ai-harness ranks it."
-info "Add this row to ai-harness config/merge-rank.toml [repos] through an ai-harness PR, with this repository's Beads prefix (config/bd_fleet_prefixes.yaml) in place of <PREFIX>:"
-cat <<ROW
-
-[repos."$repo_slug"]
-stores = ["<PREFIX>"]
-store_paths = { <PREFIX> = "$store_path" }
-queue_config = $queue_config
-task_status = true
-
-ROW
-info "task_status = true posts the ai-harness/task-link status. Once it is on, set task_link_status: true in .copier-answers.yml and run copier update so the merge queue waits for it. Check the row from ai-harness: python3 scripts/merge_rank.py plan --json --repo $repo_slug"
+info "Configure repository automation and merge queue settings for $repo_slug in your workspace config as needed (store path: $store_path, queue_config: $queue_config)."
 
 next_step "Initial commit"
 if git log --oneline -1 &>/dev/null; then
