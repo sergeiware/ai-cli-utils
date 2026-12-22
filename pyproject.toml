@@ -1,6 +1,6 @@
 [project]
 name = "flok-cli"
-version = "0.9.0"
+version = "0.9.1"
 description = "Unified AI session manager and automation toolkit for Claude Code, Codex, Antigravity (agy), and pi"
 readme = "README.md"
 license = "MIT AND Apache-2.0"
@@ -92,7 +92,16 @@ artifacts = ["src/ai_cli/data/**"]
 "config/copier-update.toml" = "ai_cli/data/copier-update.toml"
 
 [tool.hatch.build.targets.sdist]
-exclude = [".direnv", ".venv", ".worktrees"]
+only-include = [
+    "src/ai_cli",
+    "config/copier-update.toml",
+    "pyproject.toml",
+    "README.md",
+    "LICENSE",
+    "LICENSE-Apache-2.0",
+    "NOTICE.upstream",
+    "CHANGELOG.md",
+]
 
 [project.optional-dependencies]
 dev = [

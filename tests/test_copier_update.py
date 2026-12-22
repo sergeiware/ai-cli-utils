@@ -1981,7 +1981,10 @@ def _cli_update(projects: Path) -> tuple[int, str]:
 
 
 @pytest.fixture
-def mirror_projects(tmp_path):
+def mirror_projects(tmp_path, monkeypatch):
+    config_path = tmp_path / "mirror-config.toml"
+    config_path.write_text('[copier_update]\ncanonical_source_repo = "canonical-source"\n', encoding="utf-8")
+    monkeypatch.setattr("ai_cli.config.config_file_text", lambda: str(config_path))
     repos = _copier_project_from(tmp_path, _FEATURE_QUESTIONS, {})
     source = repos["projects"] / get_canonical_source_repo()
     # git's background maintenance can create and remove .git/objects/maintenance.lock while the
@@ -2026,6 +2029,20 @@ def test_given_a_changed_canonical_source_setting_when_loading_mirrors_then_read
 
     config_path.write_text('[copier_update]\ncanonical_source_repo = "new-source"\n', encoding="utf-8")
     assert _load_mirror_excludes(projects) == {"new-source": ("second.txt",)}
+
+
+def test_given_unset_canonical_source_repo_when_loading_mirrors_then_shipped_default_is_empty(
+    tmp_path, monkeypatch, capsys
+):
+    config_path = tmp_path / "empty-config.toml"
+    config_path.write_text("", encoding="utf-8")
+    monkeypatch.setattr("ai_cli.config.config_file_text", lambda: str(config_path))
+    projects = tmp_path / "projects"
+    projects.mkdir()
+
+    assert get_canonical_source_repo() == ""
+    assert _load_mirror_excludes(projects) == {}
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize("isolate", [False, True], ids=["direct", "isolated"])
@@ -2355,7 +2372,7 @@ def test_given_inspection_output_when_isolated_no_push_update_succeeds_then_writ
                     )
 
     assert exit_code == 0
-    assert "canonical-readme-sync.toml" in stderr
+    assert stderr == ""
     payload = json.loads(inspection_output.read_text())
     assert payload["exit_code"] == 0
     assert len(payload["delivered_updates"]) == 1

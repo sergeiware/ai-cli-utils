@@ -396,9 +396,9 @@ effect = "global"
 reason = "the package build and pytest's own options apply to every test"
 
 [[pyproject_tables]]
-tables = ["project.scripts"]
+tables = ["project.scripts", "tool.hatch.build.targets.sdist"]
 effect = "readers"
-reason = "console script entry points are checked by pyproject readers and CLI tests, with the full suite on push to main as backstop"
+reason = "console script entry points and sdist allowlists do not alter editable test execution; checked by pyproject readers, CLI/packaging tests, and main push backstop"
 
 [[pyproject_tables]]
 tables = ["tool.pytest.ini_options.markers"]
