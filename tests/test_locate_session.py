@@ -75,11 +75,11 @@ def fleet(tmp_path, monkeypatch, registry_backend):
     return fleet
 
 
-def _hold(fleet, name: str, machine: str) -> dict:
+def _hold(fleet, name: str, machine: str, *, add: bool = False) -> dict:
     registry = fleet.registry if machine == HOST else fleet.other_machine(f"m-{name}")
     slot = reg.Slot(repo=REPO, repo_alias=REPO, host_alias="box", label=None, machine=machine, client="claude-code")
     return reg.reserve_hand_chosen(
-        registry, name, slot, add=False, via="add-name", added_by="t@box", words=frozenset()
+        registry, name, slot, add=add, via="add-name", added_by="t@box", words=frozenset()
     ).row
 
 
@@ -105,6 +105,7 @@ def tools(monkeypatch):
     calls: list[list[str]] = []
     installed = set(answers)
     slow: set[str] = set()
+    exit_codes: dict[str, int] = {}
     real_run = session_locate.subprocess.run
 
     def which(name):
@@ -119,12 +120,14 @@ def tools(monkeypatch):
             raise session_locate.subprocess.TimeoutExpired(command, kwargs["timeout"])
         answer = answers[tool]
         return SimpleNamespace(
-            returncode=0, stdout=answer if isinstance(answer, str) else json.dumps(answer), stderr=""
+            returncode=exit_codes.get(tool, 0),
+            stdout=answer if isinstance(answer, str) else json.dumps(answer),
+            stderr="",
         )
 
     monkeypatch.setattr(session_locate.shutil, "which", which)
     monkeypatch.setattr(session_locate.subprocess, "run", run)
-    return SimpleNamespace(answers=answers, calls=calls, installed=installed, slow=slow)
+    return SimpleNamespace(answers=answers, calls=calls, installed=installed, slow=slow, exit_codes=exit_codes)
 
 
 def locate(*args):
@@ -259,7 +262,8 @@ def test_given_json_when_located_then_one_object_carries_all_four_readings(fleet
     result = locate("cleo", "--json")
 
     payload = json.loads(result.output.strip().splitlines()[-1])
-    assert set(payload) == {"row", "local", "liveness", "reach"}
+    assert set(payload) == {"row", "local", "liveness", "reach", "freshness", "warnings", "liveness_reading"}
+    assert payload["freshness"] == "fresh"
     assert payload["row"]["title"] == f"{STEM}-cleo"
     assert payload["local"] is None
     assert payload["liveness"] == _liveness_report("live")
@@ -342,3 +346,307 @@ def test_given_the_readme_when_read_then_session_names_shows_the_form_flags_keys
     assert "Add it? [y/n, or type another name]" in section and 'or "auto" to pick one' in section
     for name in ADDED:
         assert f"ai {name}" in section, f"the README does not list ai {name}"
+
+
+def test_given_another_identity_when_located_then_its_heartbeat_is_not_used(fleet, tools):
+    _hold(fleet, "cleo", OTHER_HOST)
+    tools.answers["fleet-liveness"] = _liveness_report("live", identity="other@host")
+    result = locate("cleo")
+    assert "liveness   unknown:" in result.output
+    assert "reach      git-inbox" in result.output
+
+
+def test_given_registry_unreachable_when_lookup_misses_then_both_formats_report_stale(fleet, tools, monkeypatch):
+    registry = fleet.registry
+    original = registry.snapshot
+
+    def snapshot(*, fetch=True):
+        if fetch:
+            raise reg.RegistryUnreachableError("offline")
+        return original(fetch=False)
+
+    monkeypatch.setattr(registry, "snapshot", snapshot)
+    monkeypatch.setattr("ai_cli.name_commands.open_registry", lambda: registry)
+    text = locate("missing")
+    payload_result = locate("missing", "-j")
+    payload = json.loads(payload_result.output.strip().splitlines()[-1])
+    assert text.exit_code == payload_result.exit_code == 1
+    assert "stale" in text.output and "unknown" in text.output
+    assert payload["freshness"] == "stale" and payload["warnings"]
+
+
+def test_given_registry_unreachable_when_lookup_hits_then_both_formats_report_stale(fleet, tools, monkeypatch):
+    _hold(fleet, "cleo", HOST)
+    registry = fleet.registry
+    original = registry.snapshot
+
+    def snapshot(*, fetch=True):
+        if fetch:
+            raise reg.RegistryUnreachableError("offline")
+        return original(fetch=False)
+
+    monkeypatch.setattr(registry, "snapshot", snapshot)
+    monkeypatch.setattr("ai_cli.name_commands.open_registry", lambda: registry)
+    text = locate("cleo")
+    payload = json.loads(locate("cleo", "-j").output.strip().splitlines()[-1])
+    assert text.exit_code == 0 and "stale" in text.output
+    assert payload["freshness"] == "stale" and payload["row"] is not None
+
+
+def test_given_a_mismatched_or_incomplete_record_when_read_then_state_is_unknown():
+    target = "example@host"
+    for report in (
+        {"identity": "other@host", "status": "live"},
+        {"status": "live", "identities": [{"identity": target}]},
+        {"error": "timed out"},
+    ):
+        assert session_locate.liveness_reading(report, target).startswith("unknown:")
+
+
+def test_given_another_heartbeat_when_json_located_then_normalized_reading_is_unknown(fleet, tools):
+    _hold(fleet, "cleo", OTHER_HOST)
+    tools.answers["fleet-liveness"] = _liveness_report("live", identity="other@host")
+    result = locate("cleo", "-j")
+    payload = json.loads(result.output.strip().splitlines()[-1])
+    assert payload["liveness_reading"].startswith("unknown:")
+    assert payload["liveness"]["identities"][0]["identity"] == "other@host"
+
+
+def test_given_unavailable_route_and_stale_registry_when_located_then_human_output_hides_details(
+    fleet, tools, monkeypatch
+):
+    _hold(fleet, "cleo", OTHER_HOST)
+    registry = fleet.registry
+    original = registry.snapshot
+    original()
+
+    def snapshot(*, fetch=True):
+        if fetch:
+            raise reg.RegistryUnreachableError("private-error-detail")
+        return original(fetch=False)
+
+    monkeypatch.setattr(registry, "snapshot", snapshot)
+    monkeypatch.setattr("ai_cli.name_commands.open_registry", lambda: registry)
+    tools.answers["message-transports"] = {"error": "private-route-detail", "send": "private-command"}
+    tools.answers["fleet-liveness"] = {"error": "private-liveness-detail"}
+
+    result = locate("cleo")
+    payload = json.loads(locate("cleo", "-j").output.strip().splitlines()[-1])
+
+    assert result.exit_code == 0
+    assert "stale" in result.output and "reach      unavailable" in result.output
+    assert "liveness   unknown" in result.output
+    assert "private-" not in result.output and '"error"' not in result.output
+    assert "private-error-detail" in payload["warnings"][0]
+    assert payload["reach"]["error"] == "private-route-detail"
+    assert payload["liveness"]["error"] == "private-liveness-detail"
+
+
+def test_given_unavailable_registry_when_lookup_misses_then_human_output_hides_error(fleet, tools, monkeypatch):
+    registry = fleet.registry
+    original = registry.snapshot
+
+    def snapshot(*, fetch=True):
+        if fetch:
+            raise reg.RegistryUnreachableError("private-error-detail")
+        return original(fetch=False)
+
+    monkeypatch.setattr(registry, "snapshot", snapshot)
+    monkeypatch.setattr("ai_cli.name_commands.open_registry", lambda: registry)
+    result = locate("missing")
+    assert result.exit_code == 1
+    assert "stale" in result.output and "unknown" in result.output
+    assert "private-error-detail" not in result.output
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_given_remote_row_when_probes_block_then_identity_precedes_overlapping_probes(
+    fleet, tools, monkeypatch, as_json
+):
+    import threading
+
+    from ai_cli import output
+
+    _hold(fleet, "cleo", OTHER_HOST)
+    registry = fleet.registry
+    original_snapshot = registry.snapshot
+    original_snapshot()
+
+    def snapshot(*, fetch=True):
+        if fetch:
+            raise reg.RegistryUnreachableError("offline")
+        return original_snapshot(fetch=False)
+
+    monkeypatch.setattr(registry, "snapshot", snapshot)
+    monkeypatch.setattr("ai_cli.name_commands.open_registry", lambda: registry)
+    emitted = []
+    original_emit = output.emit
+
+    def emit(*args, **kwargs):
+        original_emit(*args, **kwargs)
+        if args[0] == output.Tag.NAMES and args[1] == "locate":
+            emitted.append(args[2])
+
+    monkeypatch.setattr(output, "emit", emit)
+    barrier = threading.Barrier(2, timeout=5)
+    original_run = session_locate._run_tool
+
+    def probe(tool, *args):
+        if as_json:
+            assert not emitted
+        else:
+            assert len(emitted) == 1
+            assert f"{STEM}-cleo on {OTHER_HOST}" in emitted[0]
+            assert "stale" in emitted[0]
+        barrier.wait()
+        return original_run(tool, *args)
+
+    monkeypatch.setattr(session_locate, "_run_tool", probe)
+    result = locate("cleo", *(["-j"] if as_json else []))
+
+    assert result.exit_code == 0, result.output
+    if as_json:
+        payload = json.loads(result.output.strip().splitlines()[-1])
+        assert payload["freshness"] == "stale"
+        assert payload["reach"]["rung"] == "git-inbox"
+    else:
+        assert result.output.count(f"{STEM}-cleo on {OTHER_HOST}") == 1
+        assert result.output.count("stale") == 1
+        assert "liveness   live" in result.output and "reach      git-inbox" in result.output
+
+
+def test_given_transport_times_out_when_located_then_other_reading_remains_available(fleet, tools):
+    _hold(fleet, "cleo", OTHER_HOST)
+    tools.slow.add("message-transports")
+
+    result = locate("cleo")
+    payload = json.loads(locate("cleo", "-j").output.strip().splitlines()[-1])
+
+    assert result.exit_code == 0
+    assert "liveness   live" in result.output and "reach      unavailable" in result.output
+    assert payload["reach"]["timed_out"] is True
+    assert payload["liveness_reading"] == "live (via heartbeat)"
+
+
+@pytest.mark.parametrize("machine", [HOST, OTHER_HOST])
+@pytest.mark.parametrize("target_kind", ["wrong-host", "wrong-name", "whitespace", "null", "number", "object", "list"])
+def test_given_invalid_transport_target_when_located_then_route_is_unavailable(fleet, tools, machine, target_kind):
+    _hold(fleet, "test", machine, add=True)
+    target = f"{STEM}-test@{machine}"
+    supplied = {
+        "wrong-host": f"{STEM}-test@other-host",
+        "wrong-name": f"other@{machine}",
+        "whitespace": f" {target} ",
+        "null": None,
+        "number": 123,
+        "object": {"target": target},
+        "list": [target],
+    }[target_kind]
+    tools.answers["message-transports"] = {
+        "target": supplied,
+        "rung": "unexpected-route",
+        "send": "unexpected-command",
+    }
+    if machine == OTHER_HOST:
+        tools.answers["fleet-liveness"] = _liveness_report("live", identity=target)
+
+    result = locate("test")
+    json_result = locate("test", "-j")
+    payload = json.loads(json_result.stdout)
+
+    assert result.exit_code == json_result.exit_code == 0
+    assert f"{STEM}-test on {machine}" in result.output
+    assert "reach      unavailable" in result.output
+    assert "unexpected-route" not in result.output and "unexpected-command" not in result.output
+    assert "unexpected-route" not in json_result.output and "unexpected-command" not in json_result.output
+    assert payload["row"]["title"] == f"{STEM}-test"
+    assert payload["reach"].get("error")
+    if machine == OTHER_HOST:
+        assert payload["liveness_reading"] == "live (via heartbeat)"
+        assert "liveness   live (via heartbeat)" in result.output
+    else:
+        assert payload["local"] is not None
+
+
+@pytest.mark.parametrize("machine", [HOST, OTHER_HOST])
+@pytest.mark.parametrize("include_target", [False, True])
+def test_given_matching_or_legacy_transport_response_when_located_then_route_is_available(
+    fleet, tools, machine, include_target
+):
+    _hold(fleet, "test", machine, add=True)
+    response = {"rung": "example-route", "send": "example-send"}
+    if include_target:
+        response["target"] = f"{STEM}-test@{machine}"
+    tools.answers["message-transports"] = response
+
+    result = locate("test")
+    payload = json.loads(locate("test", "-j").stdout)
+
+    assert result.exit_code == 0
+    assert "reach      example-route" in result.output
+    assert "send with  example-send" in result.output
+    assert payload["reach"] == response
+
+
+def test_given_stale_registry_and_wrong_transport_target_when_located_then_warning_and_liveness_survive(
+    fleet, tools, monkeypatch
+):
+    _hold(fleet, "test", OTHER_HOST, add=True)
+    registry = fleet.registry
+    original = registry.snapshot
+    original()
+
+    def snapshot(*, fetch=True):
+        if fetch:
+            raise reg.RegistryUnreachableError("offline")
+        return original(fetch=False)
+
+    monkeypatch.setattr(registry, "snapshot", snapshot)
+    monkeypatch.setattr("ai_cli.name_commands.open_registry", lambda: registry)
+    tools.answers["fleet-liveness"] = _liveness_report("live", identity=f"{STEM}-test@{OTHER_HOST}")
+    tools.answers["message-transports"] = {"target": "other@host", "rung": "wrong-route", "send": "wrong-command"}
+
+    result = locate("test")
+    json_result = locate("test", "-j")
+    payload = json.loads(json_result.stdout)
+
+    assert result.exit_code == json_result.exit_code == 0
+    assert "stale" in result.output and "reach      unavailable" in result.output
+    assert "liveness   live (via heartbeat)" in result.output
+    assert "wrong-route" not in json_result.output and "wrong-command" not in json_result.output
+    assert payload["freshness"] == "stale" and payload["warnings"]
+    assert payload["liveness_reading"] == "live (via heartbeat)"
+
+
+@pytest.mark.parametrize("machine", [HOST, OTHER_HOST])
+@pytest.mark.parametrize(
+    "answer", ["not json unexpected-command", '[{"target":"other@host","send":"unexpected-command"}]', "null"]
+)
+def test_given_malformed_transport_response_when_located_then_route_is_unavailable(fleet, tools, machine, answer):
+    _hold(fleet, "test", machine, add=True)
+    tools.answers["message-transports"] = answer
+
+    result = locate("test")
+    json_result = locate("test", "-j")
+    payload = json.loads(json_result.stdout)
+
+    assert result.exit_code == json_result.exit_code == 0
+    assert "reach      unavailable" in result.output
+    assert payload["reach"].get("error")
+    assert "unexpected-command" not in json_result.stdout
+    assert "other@host" not in json_result.stdout
+
+
+def test_given_failed_legacy_transport_response_when_located_then_route_is_unavailable(fleet, tools):
+    _hold(fleet, "test", HOST, add=True)
+    tools.answers["message-transports"] = {"rung": "unexpected-route", "send": "unexpected-command"}
+    tools.exit_codes["message-transports"] = 1
+
+    result = locate("test")
+    json_result = locate("test", "-j")
+    payload = json.loads(json_result.stdout)
+
+    assert result.exit_code == json_result.exit_code == 0
+    assert "reach      unavailable" in result.output
+    assert payload["reach"].get("error")
+    assert "unexpected-route" not in json_result.stdout and "unexpected-command" not in json_result.stdout
