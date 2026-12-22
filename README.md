@@ -2001,7 +2001,7 @@ runs for remote launches, and never blocks a session after a sidecar failure. Wi
 command and continues:
 
 ```sh
-uv tool install 'agent-wake @ git+https://github.com/sergeiwallace/agent-wake@v0.1.6'  # public-hygiene: allow
+uv tool install 'agent-wake @ git+https://github.com/sergeiware/agent-wake@v0.1.6'
 ```
 
 With `mode = "session"`, each new local tmux session gets a detached `wake-watch`

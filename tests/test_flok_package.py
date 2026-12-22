@@ -38,3 +38,23 @@ def test_given_flok_metadata_when_reading_repository_url_then_flok_repo_is_retur
     with patch.object(metadata, "metadata", return_value=_FakeMeta()) as mock_meta:
         assert cli_help.repository_url() == "https://github.com/sergeiware/flok"
         mock_meta.assert_called_once_with("flok-cli")
+
+
+def test_given_pyproject_when_checking_sdist_config_then_explicit_allowlist_is_used():
+    data = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    sdist = data["tool"]["hatch"]["build"]["targets"]["sdist"]
+
+    assert "only-include" in sdist
+    assert "exclude" not in sdist
+    assert set(sdist["only-include"]) == {
+        "src/ai_cli",
+        "config/copier-update.toml",
+        "pyproject.toml",
+        "README.md",
+        "LICENSE",
+        "LICENSE-Apache-2.0",
+        "NOTICE.upstream",
+        "CHANGELOG.md",
+    }
+    copier_defaults = tomllib.loads((REPO / "config" / "copier-update.toml").read_text(encoding="utf-8"))
+    assert copier_defaults["copier_update"]["canonical_source_repo"] == ""

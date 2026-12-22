@@ -10,7 +10,7 @@
   ".github/workflows/ci.yml": 99,
   ".github/workflows/publish.yml": 25,
   ".github/workflows/wiki.yml": 31,
-  ".gitignore": 48,
+  ".gitignore": 46,
   ".gitleaks.toml": 3,
   ".pre-commit-config.yaml": 141,
   "demo/demo-runner.sh": 15,

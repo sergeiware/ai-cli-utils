@@ -9,6 +9,25 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-22
+
+### Added
+
+- Configurable Linux per-session cgroup v2 resource limits (`[session.cgroup]`): `memory_high`, `memory_max`, `memory_swap_max`, `tasks_max`, and `cpu_quota`.
+
+### Changed
+
+- Renamed the project to **Flok** (`flok-cli` on PyPI, `sergeiware/flok` on GitHub, `flok` primary CLI command with `ai` kept as a short-lived compatibility alias).
+- Restricted sdist packaging to an explicit allowlist of runtime source, data, and release metadata files; shipped `[copier_update] canonical_source_repo` empty by default.
+
+### Fixed
+
+- Ignored `SIGWINCH` unconditionally in the session supervisor so GNU bash 5.x `wait` never wedges at exit 156.
+
+---
+
+### Previous Unreleased Notes
+
 ### Added
 
 - `[cdp] binary_paths` lists Chrome builds in preference order; the first path that exists is used, so a host can prefer one build and keep another as the fallback. `binary_path` still pins a single binary.
@@ -2201,12 +2220,13 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 - Stale session cleanup
 - Session reconnection (`ai reconnect`)
 
-[Unreleased]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.9.0...HEAD
-[0.9.0]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.8.0...v0.9.0
-[0.8.0]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.7.0...v0.8.0
-[0.4.1]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.4.0...v0.4.1
-[0.4.0]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.1.1...v0.2.0
-[0.1.1]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/sergeiwallace/ai-cli-utils/releases/tag/v0.1.0
+[Unreleased]: https://github.com/sergeiware/flok/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/sergeiware/flok/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/sergeiware/flok/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/sergeiware/flok/compare/v0.7.0...v0.8.0
+[0.4.1]: https://github.com/sergeiware/flok/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/sergeiware/flok/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/sergeiware/flok/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/sergeiware/flok/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/sergeiware/flok/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/sergeiware/flok/releases/tag/v0.1.0
