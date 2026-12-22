@@ -570,9 +570,14 @@ def _format_uptime(seconds: float) -> str:
 
 def _installed_package_version() -> str:
     try:
-        from importlib.metadata import version
+        from importlib.metadata import PackageNotFoundError, version
 
-        return version("ai-cli-utils")
+        for dist_name in ("flok-cli", "ai-cli-utils"):
+            try:
+                return version(dist_name)
+            except PackageNotFoundError:
+                continue
+        return "unknown"
     except Exception:
         return "unknown"
 

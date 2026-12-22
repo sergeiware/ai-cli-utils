@@ -1067,7 +1067,7 @@ def cmd_cx(ctx, **options):
 
 @_cli_group.command("upgrade", help="Upgrade a PyPI install (uv tool upgrade); local clone: ai update")
 def cmd_upgrade():
-    _out.emit(Tag.UPDATE, "update", "Upgrading ai-cli-utils...", err=True)
+    _out.emit(Tag.UPDATE, "update", "Upgrading flok-cli...", err=True)
     uv_bin = shutil.which("uv")
     if not uv_bin:
         _out.emit(
@@ -1080,7 +1080,7 @@ def cmd_upgrade():
         sys.exit(1)
     # Pass the resolved absolute path, not the bare name: on Windows a bare name is
     # not resolvable by CreateProcess/execvp and raises FileNotFoundError.
-    upgrade_args = [uv_bin, "tool", "upgrade", "ai-cli-utils"]
+    upgrade_args = [uv_bin, "tool", "upgrade", "flok-cli"]
     if _self_update._should_use_uv_link_mode_copy(uv_bin):
         upgrade_args.append("--link-mode=copy")
     _terminal._exec_handoff(uv_bin, upgrade_args, detach_on_windows=True)

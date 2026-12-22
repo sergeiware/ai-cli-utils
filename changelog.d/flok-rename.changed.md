@@ -1,0 +1,1 @@
+- Rename the project to Flok (`flok-cli` on PyPI, `flok` primary CLI command) while keeping `ai` as a short-lived compatibility alias during transition.

@@ -30,8 +30,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: ai-cli-utils version
-      description: Output of `ai --version` or `pip show ai-cli-utils`
+      label: Flok version
+      description: Output of `flok --version` (or `ai --version`) or `pip show flok-cli`
       placeholder: "0.1.1"
     validations:
       required: true

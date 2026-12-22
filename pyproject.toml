@@ -1,5 +1,5 @@
 [project]
-name = "ai-cli-utils"
+name = "flok-cli"
 version = "0.9.0"
 description = "Unified AI session manager and automation toolkit for Claude Code, Codex, Antigravity (agy), and pi"
 readme = "README.md"
@@ -67,12 +67,13 @@ dependencies = [
 constraint-dependencies = ["tornado>=6.5.7"]
 
 [project.urls]
-Homepage = "https://github.com/sergeiwallace/ai-cli-utils" # public-hygiene: allow
-Repository = "https://github.com/sergeiwallace/ai-cli-utils" # public-hygiene: allow
-Changelog = "https://github.com/sergeiwallace/ai-cli-utils/blob/main/CHANGELOG.md" # public-hygiene: allow
-Issues = "https://github.com/sergeiwallace/ai-cli-utils/issues" # public-hygiene: allow
+Homepage = "https://github.com/sergeiware/flok"
+Repository = "https://github.com/sergeiware/flok"
+Changelog = "https://github.com/sergeiware/flok/blob/main/CHANGELOG.md"
+Issues = "https://github.com/sergeiware/flok/issues"
 
 [project.scripts]
+flok = "ai_cli.main:cli"
 ai = "ai_cli.main:cli"
 
 [tool.ai-cli]

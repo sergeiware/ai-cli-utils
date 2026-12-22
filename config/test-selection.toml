@@ -391,9 +391,14 @@ effect = "readers"
 reason = "the installed versions come from uv.lock, whose own diff carries the effect, and CI syncs with --locked"
 
 [[pyproject_tables]]
-tables = ["build-system", "project.scripts", "tool.hatch", "tool.pytest.ini_options"]
+tables = ["build-system", "tool.hatch", "tool.pytest.ini_options"]
 effect = "global"
-reason = "the package build, its console scripts and pytest's own options apply to every test"
+reason = "the package build and pytest's own options apply to every test"
+
+[[pyproject_tables]]
+tables = ["project.scripts"]
+effect = "readers"
+reason = "console script entry points are checked by pyproject readers and CLI tests, with the full suite on push to main as backstop"
 
 [[pyproject_tables]]
 tables = ["tool.pytest.ini_options.markers"]

@@ -617,10 +617,17 @@ def get_engine_script(
     }
     cd_cmd = f"cd -- {shlex.quote(worktree_dir)}" if worktree_dir else ":"
     notify_cmd = 'ai internal notify "$tmux_session" "Agent Finished Task" 2>/dev/null || true' if notify else "true"
+    _template_version = "unknown"
     try:
+        from importlib.metadata import PackageNotFoundError
         from importlib.metadata import version as _pkg_version
 
-        _template_version = _pkg_version("ai-cli-utils")
+        for _dist_name in ("flok-cli", "ai-cli-utils"):
+            try:
+                _template_version = _pkg_version(_dist_name)
+                break
+            except PackageNotFoundError:
+                continue
     except Exception:
         _template_version = "unknown"
     _template_commit = _current_update_commit()
