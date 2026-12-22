@@ -168,7 +168,7 @@ def test_given_unwritable_dot_claude_when_launch_runs_then_rc_setup_fails_loudly
 
     result = _run_toggle_block(tmp_path, "c", toggle_block)
 
-    assert "remote-control" in result.stderr
+    assert "Remote Control" in result.stderr
     assert "refusing launch" in result.stderr
 
 

@@ -542,7 +542,7 @@ def get_engine_script(
 
         _rc_required = True
         try:
-            _cfg_path = _cfg.get_config_path()
+            _cfg_path = _cfg._config_path()
             if _cfg_path.is_file():
                 _raw_cfg = _tomllib.loads(_cfg_path.read_text(encoding="utf-8"))
                 _rc_required = bool(_cfg.read_restart_config(_raw_cfg).get("require_remote_control", True))
@@ -2240,7 +2240,7 @@ if {"True" if _rc_required else "False"}:
 with open(path, 'w') as f:
     json.dump(data, f, indent=2)
 "; then
-          _ai_emit error remote-control "failed to prepare .claude/settings.local.json for Remote Control; refusing launch"
+          _ai_emit error session "failed to prepare .claude/settings.local.json for Remote Control; refusing launch"
           _ai_persist_exit unknown '{{"reason":"remote-control pre-launch setup failed"}}'
           break
         fi
