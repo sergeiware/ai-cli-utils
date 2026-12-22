@@ -287,7 +287,7 @@ def test_given_the_repository_wiki_when_built_then_home_and_cli_reference_read_c
     home = (out / "Home.md").read_text(encoding="utf-8")
     reference = (out / "CLI-Reference.md").read_text(encoding="utf-8")
 
-    assert home.startswith("# ai-cli-utils")
+    assert home.startswith("# Flok")
     assert "## What it does" in home
     assert "## ai sync pull" in reference
     assert "| `-p` | `--prefer-remote` |" in reference

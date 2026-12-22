@@ -1,13 +1,13 @@
-# ai-cli-utils
+# Flok
 
-[![PyPI](https://img.shields.io/pypi/v/ai-cli-utils)](https://pypi.org/project/ai-cli-utils/)
-[![Python](https://img.shields.io/pypi/pyversions/ai-cli-utils)](https://pypi.org/project/ai-cli-utils/)
-[![License](https://img.shields.io/pypi/l/ai-cli-utils)](https://github.com/sergeiwallace/ai-cli-utils/blob/main/LICENSE) <!-- public-hygiene: allow -->
-[![CI](https://img.shields.io/github/actions/workflow/status/sergeiwallace/ai-cli-utils/ci.yml?label=CI)](https://github.com/sergeiwallace/ai-cli-utils/actions) <!-- public-hygiene: allow -->
+[![PyPI](https://img.shields.io/pypi/v/flok-cli)](https://pypi.org/project/flok-cli/)
+[![Python](https://img.shields.io/pypi/pyversions/flok-cli)](https://pypi.org/project/flok-cli/)
+[![License](https://img.shields.io/pypi/l/flok-cli)](https://github.com/sergeiware/flok/blob/main/LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/sergeiware/flok/ci.yml?label=CI)](https://github.com/sergeiware/flok/actions)
 [![Code style: ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![codecov](https://codecov.io/gh/sergeiwallace/ai-cli-utils/graph/badge.svg)](https://codecov.io/gh/sergeiwallace/ai-cli-utils) <!-- public-hygiene: allow -->
+[![codecov](https://codecov.io/gh/sergeiware/flok/graph/badge.svg)](https://codecov.io/gh/sergeiware/flok)
 
-Unified AI session manager and automation toolkit for Claude Code, Antigravity (`agy`), pi, and Codex.
+Unified AI session manager and automation toolkit for Claude Code, Antigravity (`agy`), pi, and Codex (published on PyPI as `flok-cli`, formerly `ai-cli-utils`).
 
 <video src="demo/demo-20260420-053045-1cdf560.mp4" autoplay loop muted playsinline width="100%"></video>
 
@@ -17,7 +17,7 @@ Run several AI coding agents in parallel, each in its own tmux session and git w
 
 ## What it does
 
-`ai-cli-utils` installs one command, `ai`, that wraps [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Antigravity (`agy`), [pi](https://github.com/badlogic/pi-mono) and [Codex](https://developers.openai.com/codex/cli/). `ai c NAME` (or `ai g`, `ai p`, `ai cx`) starts the agent in a tmux session called NAME, in the worktree `.worktrees/NAME` of the current repository, under a supervisor script that resumes the same conversation each time the agent restarts. Running the same command again attaches to the session when it is already running, and `ai c NAME -r` resumes a stopped one.
+Flok (`flok-cli` on PyPI) installs the `flok` command (with `ai` kept as a short-lived compatibility alias during transition) that wraps [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Antigravity (`agy`), [pi](https://github.com/badlogic/pi-mono) and [Codex](https://developers.openai.com/codex/cli/). `flok c NAME` (or `flok g`, `flok p`, `flok cx`; equivalently `ai c NAME`) starts the agent in a tmux session called NAME, in the worktree `.worktrees/NAME` of the current repository, under a supervisor script that resumes the same conversation each time the agent restarts. Running the same command again attaches to the session when it is already running, and `flok c NAME -r` resumes a stopped one.
 
 Around that it keeps a machine-local registry of sessions and their run state, a session-name registry shared between machines, and tools to rename, adopt, retire and delete sessions. Remote sessions run over mosh or SSH, and the agents' own conversation and memory files can be synced between machines through git.
 
@@ -92,16 +92,16 @@ sudo dnf install uv
 Then install the package:
 
 ```bash
-uv tool install ai-cli-utils
+uv tool install flok-cli
 ```
 
 Or with pipx:
 
 ```bash
-pipx install ai-cli-utils
+pipx install flok-cli
 ```
 
-If `ai` is not on your `PATH` after installing (common on a fresh macOS shell), run `uv tool update-shell` (or `pipx ensurepath`) and open a new terminal.
+If `flok` (or `ai`) is not on your `PATH` after installing (common on a fresh macOS shell), run `uv tool update-shell` (or `pipx ensurepath`) and open a new terminal.
 
 ### Windows (experimental)
 
@@ -121,7 +121,7 @@ in mind. Before installing:
    powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
    ```
 
-5. Restart Git Bash, then install the package: `uv tool install ai-cli-utils` (or `pipx install ai-cli-utils`)
+5. Restart Git Bash, then install the package: `uv tool install flok-cli` (or `pipx install flok-cli`)
 
 #### Notifications and the event bus on Windows
 

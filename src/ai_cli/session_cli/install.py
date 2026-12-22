@@ -84,7 +84,7 @@ def trigger_background_update():
         _launch_reporter.active().warning("update", "'uv' not found on PATH — skipping background update check.")
         return
     # Pass the resolved absolute path, not the bare name — see above.
-    upgrade_cmd = [uv_bin, "tool", "upgrade", "ai-cli-utils"]
+    upgrade_cmd = [uv_bin, "tool", "upgrade", "flok-cli"]
     if _self_update._should_use_uv_link_mode_copy(uv_bin):
         upgrade_cmd.append("--link-mode=copy")
     try:
@@ -101,9 +101,15 @@ def trigger_background_update():
 
 def _pkg_version_string() -> str:
     try:
+        from importlib.metadata import PackageNotFoundError
         from importlib.metadata import version as _pkg_version
 
-        return _pkg_version("ai-cli-utils")
+        for dist_name in ("flok-cli", "ai-cli-utils"):
+            try:
+                return _pkg_version(dist_name)
+            except PackageNotFoundError:
+                continue
+        return "unknown"
     except Exception:
         return "unknown"
 

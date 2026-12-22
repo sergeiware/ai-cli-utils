@@ -48,7 +48,7 @@ def _find_aicli_project_path(config: dict) -> "Path | None":
             pkg_dir = Path(spec.origin).parent  # …/ai_cli/
             for candidate in (pkg_dir.parent, pkg_dir.parent.parent):
                 pyproject = candidate / "pyproject.toml"
-                if pyproject.exists() and "ai-cli-utils" in pyproject.read_text():
+                if pyproject.exists() and any(name in pyproject.read_text() for name in ("flok-cli", "ai-cli-utils")):
                     return candidate
     # cwd fallback — valid when the user is already in the project directory.
     # Check the project name specifically to avoid matching projects that merely
@@ -57,7 +57,7 @@ def _find_aicli_project_path(config: dict) -> "Path | None":
     cwd_pyproject = cwd / "pyproject.toml"
     if cwd_pyproject.exists():
         content = cwd_pyproject.read_text()
-        if re.search(r'^name\s*=\s*["\']ai-cli-utils["\']', content, re.MULTILINE):
+        if re.search(r'^name\s*=\s*["\'](?:flok-cli|ai-cli-utils)["\']', content, re.MULTILINE):
             return cwd
     return None
 
@@ -339,7 +339,7 @@ def _installed_release_is_newer(pyproject: Path, installed_version: str) -> bool
         project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project")
     except (OSError, ValueError):
         return False
-    if not isinstance(project, dict) or project.get("name") != "ai-cli-utils":
+    if not isinstance(project, dict) or project.get("name") not in ("flok-cli", "ai-cli-utils"):
         return False
     source = project.get("version")
     if not isinstance(source, str) or re.fullmatch(r"\d+\.\d+\.\d+", source) is None:
@@ -970,7 +970,7 @@ def _do_update_or_deploy(force_reinstall: bool, config: dict, quiet: bool = Fals
         sys.exit(1)
     old_version = m.group(2).decode("utf-8", "replace")
     pulled = time.monotonic()
-    package = _project_name(original) or "ai-cli-utils"
+    package = _project_name(original) or "flok-cli"
     if not force_reinstall:
         reinstall, full_reinstall = [], []
     elif package_only:
