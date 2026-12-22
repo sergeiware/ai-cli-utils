@@ -1184,7 +1184,7 @@ List open organization PRs past an age and route each to its repo's owner
 
 | Short | Long | Value | Description |
 |---|---|---|---|
-| `-o` | `--owner` | `TEXT` | GitHub organization to sweep  [default: iconosys] |
+| `-o` | `--owner` | `TEXT` | GitHub organization to sweep  [default: sergeiware] |
 | `-a` | `--min-age-hours` | `INTEGER` | Only PRs open at least this long  [default: 24] |
 | `-t` | `--alert-target` | `TEXT` | Session (name@host) told about PRs no session owns; without one they are only printed |
 | `-n` | `--no-notify` |  | Print the sweep and send nothing |

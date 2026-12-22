@@ -14,7 +14,7 @@ from .atomic_file import write_private
 from .output import Tag
 
 EXIT_UNOWNED = 3
-DEFAULT_OWNER = "iconosys"
+DEFAULT_OWNER = "sergeiware"
 DEFAULT_MIN_AGE_HOURS = 24
 DEFAULT_RENOTIFY_HOURS = 24
 _STATE_PATH = Path.home() / ".local" / "state" / "ai-cli-utils" / "pr-sweep.json"
