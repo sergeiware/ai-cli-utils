@@ -266,10 +266,17 @@ def _request_remote_session_allocation(
     is always ``-r-``.
     """
     custom = naming_args[naming_args.index("--name") + 1] if "--name" in naming_args[:-1] else ""
-    for value in (custom, name):
-        _alias_guard.refuse_alias_name(
-            engine, value, _launch_reporter.active(), project_prefix, host_alias=_alias_guard.ANY_HOST
-        )
+    _alias_guard.refuse_alias_name(
+        engine, custom, _launch_reporter.active(), project_prefix, host_alias=_alias_guard.ANY_HOST
+    )
+    _alias_guard.refuse_alias_name(
+        engine,
+        name,
+        _launch_reporter.active(),
+        project_prefix,
+        host_alias=_alias_guard.ANY_HOST,
+        firstmate="--firstmate" in naming_args,
+    )
     remote_command = (
         'export PATH="$HOME/.local/bin:$PATH"; '
         f"ai internal allocate-session-name {shlex.quote(engine)} {shlex.quote(project_prefix)} {shlex.quote(name)}"
