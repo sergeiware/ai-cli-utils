@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from types import SimpleNamespace
 
 import psutil
+from process_ownership import reap, spawn_owned
 
 from ai_cli import session_adopt, session_exit, session_naming
 from ai_cli import session_registry as registry
@@ -15,14 +15,18 @@ def test_exit_session_without_supervisor_identity_exits_verified_agent(tmp_path,
     reg_path = tmp_path / "registry.json"
     monkeypatch.setattr(registry, "registry_path", lambda: reg_path)
     monkeypatch.setattr(session_adopt, "live_sessions", list)
-    monkeypatch.setattr(session_exit.state.config, "load_config", lambda **_k: {"machine": {"host_id": "host-1"}})
+    monkeypatch.setattr(
+        session_exit.state.config,
+        "load_config",
+        lambda **_k: {"machine": {"host_id": "host-1"}},
+    )
     monkeypatch.setattr(
         session_naming,
         "machine_identity",
         lambda host: SimpleNamespace(matches=lambda other: other == host),
     )
 
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    child = spawn_owned([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
         proc = psutil.Process(child.pid)
         started_at = proc.create_time()
@@ -66,6 +70,4 @@ def test_exit_session_without_supervisor_identity_exits_verified_agent(tmp_path,
         assert result.complete is True
         child.wait(timeout=5)
     finally:
-        if child.poll() is None:
-            child.kill()
-            child.wait(timeout=5)
+        reap(child)
