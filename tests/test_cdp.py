@@ -550,7 +550,7 @@ class TestCmdCdpStartMacOS:
 
 
 # ---------------------------------------------------------------------------
-# _linux_display_env / Linux Popen env threading (KC-qx6)
+# _linux_display_env / Linux Popen env threading
 # ---------------------------------------------------------------------------
 
 
@@ -731,7 +731,7 @@ class TestCmdCdpStartLinuxDisplayEnv:
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux display-env resolution only applies on Linux")
 class TestCdpStartRealChromeBoundary:
-    """Real-boundary regression for KC-qx6: a mocked Popen cannot prove the CDP
+    """Real-boundary regression: a mocked Popen cannot prove the CDP
     port actually opens -- the original bug shipped with a green mocked test
     suite. This launches the real Chrome binary with the ambient display
     environment stripped, exactly as an agent-tool subprocess sees it."""

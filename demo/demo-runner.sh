@@ -113,7 +113,7 @@ pause 2.5
 # End card
 clear
 printf "\n\n"
-printf "${CYAN}${BOLD}  github.com/sergeiwallace/ai-cli-utils${RESET}\n"
+printf "${CYAN}${BOLD}  github.com/sergeiware/flok${RESET}\n"
 printf "${DIM}  pip install ai-cli-utils${RESET}\n\n"
 pause 2
 
