@@ -78,8 +78,19 @@ def _script_recipe(name: str, engine: str, cwd: str, argv: list[str], script: Pa
                 raise ValueError
         launches = [shlex.split(line) for line in lines if line.startswith("run_agent claude ")]
         allowed = [
-            ["run_agent", "claude", "$claude_perms_flag", *settings, *resume, "--name", "$ai_name", *prompt]
+            [
+                "run_agent",
+                "claude",
+                "$claude_perms_flag",
+                *settings,
+                *remote_control,
+                *resume,
+                "--name",
+                "$ai_name",
+                *prompt,
+            ]
             for settings in ([], ["$claude_mode_settings_flag", "$claude_mode_settings"])
+            for remote_control in ([], ["--remote-control", meta["ai_name"]])
             for resume in ([], ["--resume", "$session_id"])
             for prompt in ([], ["$resume_msg"])
         ]
