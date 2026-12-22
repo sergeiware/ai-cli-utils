@@ -235,7 +235,14 @@ def _resolve_session_identity(
         return False
 
     _refuse_alias_names(
-        engine, naming, _session._slot_name(name, naming_prefix), False, reporter, repo_alias, host_alias
+        engine,
+        naming,
+        _session._slot_name(name, naming_prefix),
+        False,
+        reporter,
+        repo_alias,
+        host_alias,
+        firstmate=firstmate,
     )
     try:
         flag = naming.label_flag
@@ -453,7 +460,7 @@ def _held_title(engine: str, naming_prefix: str, clean: str, reporter: LaunchRep
 
     if _session._is_explicit_slot(clean):
         return None, None
-    _alias_guard.refuse_alias_name(engine, clean, reporter)
+    _alias_guard.refuse_alias_name(engine, clean, reporter, firstmate=firstmate)
     discovery = _names.discover()
     registry = discovery.registry
     if registry is None:
@@ -825,11 +832,28 @@ def _check_launch_name(
 
 
 def _refuse_alias_names(
-    engine: str, naming, name: str, probe: bool, reporter: LaunchReporter, repo_alias: str, host_alias: str
+    engine: str,
+    naming,
+    name: str,
+    probe: bool,
+    reporter: LaunchReporter,
+    repo_alias: str,
+    host_alias: str,
+    *,
+    firstmate: bool = False,
 ) -> None:
     """Refuse a ``--name`` or a positional NAME that carries a repo alias."""
-    for value in ((naming.custom if naming else "") or "", name.partition("-")[2] if probe else name):
-        _alias_guard.refuse_alias_name(engine, value, reporter, repo_alias, host_alias=host_alias)
+    _alias_guard.refuse_alias_name(
+        engine, (naming.custom if naming else "") or "", reporter, repo_alias, host_alias=host_alias
+    )
+    _alias_guard.refuse_alias_name(
+        engine,
+        name.partition("-")[2] if probe else name,
+        reporter,
+        repo_alias,
+        host_alias=host_alias,
+        firstmate=firstmate,
+    )
 
 
 def _chief_name(forwarded: list[str]) -> str:
