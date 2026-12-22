@@ -92,6 +92,7 @@ def test_given_clean_state_when_publication_remote_is_unreachable_then_tick_repo
 
     result = runner.invoke(_cli_group, ["sessions", "publish", "-t"])
 
+    assert result.exit_code != 0
     assert "session publication failed (git ls-remote failed)" in result.output
 
 
