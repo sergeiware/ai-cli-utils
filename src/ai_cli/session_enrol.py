@@ -305,6 +305,7 @@ def _live_recipe(name: str, cwd: str, argv: list[str], host: str) -> tuple[dict,
         actual = launches(source)
         current = launches(replacement)
         current |= {line.replace(" $claude_mode_settings_flag $claude_mode_settings", "") for line in current}
+        current |= {line.replace(f" --remote-control {shlex.quote(ai_name)}", "") for line in current}
         if not actual or not actual <= current:
             raise ValueError
     except (OSError, UnicodeError, ValueError, KeyError, IndexError, TypeError) as exc:
