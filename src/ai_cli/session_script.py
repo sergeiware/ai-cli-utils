@@ -1169,7 +1169,6 @@ def get_engine_script(
         done
     # BEGIN RUN STATE child-wait-signals-restore
         trap '_supervisor_record_int' INT
-        trap '_supervisor_record_winch' WINCH
     # END RUN STATE
         return "$_child_wait_status"
       }}
@@ -1328,6 +1327,9 @@ def get_engine_script(
       _supervisor_record_winch() {{ _supervisor_winch_count=$((_supervisor_winch_count + 1)); }}
       trap '_supervisor_record_int' INT
       trap '_supervisor_record_winch' WINCH
+    # BEGIN RUN STATE supervisor-winch-ignore
+      trap '' WINCH
+    # END RUN STATE
       trap '_supervisor_term' TERM
       trap '_supervisor_cleanup' EXIT
     # BEGIN RUN STATE exit-tmux-binding
