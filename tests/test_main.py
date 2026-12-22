@@ -396,15 +396,15 @@ class TestGetEngineScript:
             'if [[ -f "$prompt_file" ]];'
         )
         assert (
-            'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --resume "$session_id" --name "$ai_name" "$resume_msg"'
+            'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --remote-control session-1 --resume "$session_id" --name "$ai_name" "$resume_msg"'
             in script
         )
         assert (
-            'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --resume "$session_id" --name "$ai_name"'
+            'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --remote-control session-1 --resume "$session_id" --name "$ai_name"'
             in script
         )
         assert (
-            'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --name "$ai_name" "$resume_msg"'
+            'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --remote-control session-1 --name "$ai_name" "$resume_msg"'
             in script
         )
 

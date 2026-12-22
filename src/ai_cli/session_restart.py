@@ -1429,6 +1429,70 @@ def _apply_previous_hygiene(text: str) -> str:
     )
 
 
+_RE_REMOTE_CONTROL_FLAG = re.compile(r" --remote-control (?:'[^']+'|\S+)")
+
+_CURRENT_RC_SETTINGS_BLOCKS = tuple(
+    (
+        '      if [[ "$engine" == "c" ]]; then\n'
+        '        if ! python3 -c "\n'
+        "import json, os\n"
+        "path = '.claude/settings.local.json'\n"
+        "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
+        "data = {}\n"
+        "if os.path.exists(path):\n"
+        "    try:\n"
+        "        with open(path) as f:\n"
+        "            data = json.load(f)\n"
+        "        if not isinstance(data, dict):\n"
+        "            data = {}\n"
+        "    except Exception:\n"
+        "        data = {}\n"
+        "env_block = data.setdefault('env', {})\n"
+        "if not isinstance(env_block, dict):\n"
+        "    env_block = {}\n"
+        "    data['env'] = env_block\n"
+        "env_block['DISABLE_GROWTHBOOK'] = ''\n"
+        f"if {flag}:\n"
+        "    data['remoteControlAtStartup'] = True\n"
+        "with open(path, 'w') as f:\n"
+        "    json.dump(data, f, indent=2)\n"
+        '"; then\n'
+        '          _ai_emit error session "failed to prepare .claude/settings.local.json for Remote Control; refusing launch"\n'
+        '          _ai_persist_exit unknown \'{"reason":"remote-control pre-launch setup failed"}\'\n'
+        "          break\n"
+        "        fi\n"
+        "      fi"
+    )
+    for flag in ("True", "False")
+)
+
+_PREVIOUS_RC_SETTINGS_BLOCK = (
+    '      if [[ "$engine" == "c" ]]; then\n'
+    '        python3 -c "\n'
+    "import json, os\n"
+    "path = '.claude/settings.local.json'\n"
+    "data = {}\n"
+    "if os.path.exists(path):\n"
+    "    try:\n"
+    "        with open(path) as f:\n"
+    "            data = json.load(f)\n"
+    "    except Exception:\n"
+    "        data = {}\n"
+    "data.setdefault('env', {})['DISABLE_GROWTHBOOK'] = ''\n"
+    "with open(path, 'w') as f:\n"
+    "    json.dump(data, f, indent=2)\n"
+    '" 2>/dev/null || true\n'
+    "      fi"
+)
+
+
+def _without_remote_control_launch(text: str) -> str:
+    for block in _CURRENT_RC_SETTINGS_BLOCKS:
+        if block in text:
+            text = text.replace(block, _PREVIOUS_RC_SETTINGS_BLOCK, 1)
+    return _RE_REMOTE_CONTROL_FLAG.sub("", text)
+
+
 def _compatible(source: str, expected: str) -> bool:
     # Full program comparison, excluding package stamps. New restart insertions
     # are bracketed so the one supported pre-feature program can be certified too.
@@ -1467,6 +1531,8 @@ def _compatible(source: str, expected: str) -> bool:
         candidate = candidate.replace("${matched_file##*[/\\\\]}", "${matched_file##*/}")
     if "claude_mode_settings_flag=" in candidate and "claude_mode_settings_flag=" not in normalized_source:
         candidate = _without_claude_mode_settings(candidate)
+    if "remoteControlAtStartup" in candidate and "remoteControlAtStartup" not in normalized_source:
+        candidate = _without_remote_control_launch(candidate)
     if "    _ai_probe=false\n" in candidate and "_ai_probe=false" not in normalized_source:
         candidate = _without_probe_guards(candidate)
     # Reconstruct the previous resolver in our trusted template. Replacing this

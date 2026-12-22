@@ -66,7 +66,7 @@ def _extract_toggle_block(script: str) -> str:
     """Extract the real GrowthBook override block from the generated template."""
     m = re.search(
         r'^ {6}if \[\[ "\$engine" == "c" \]\]; then\n'
-        r' {8}python3 -c "\n(?:.*\n)*? {6}fi\n',
+        r' {8}if ! python3 -c "\n(?:.*\n)*? {6}fi\n',
         script,
         re.MULTILINE,
     )
@@ -75,7 +75,15 @@ def _extract_toggle_block(script: str) -> str:
 
 
 def _run_toggle_block(tmp_path, engine: str, block: str) -> subprocess.CompletedProcess:
-    snippet = textwrap.dedent(f'engine="{engine}"\n') + block
+    prelude = textwrap.dedent(
+        f"""
+        engine="{engine}"
+        _ai_emit() {{ echo "$*" >&2; }}
+        _ai_persist_exit() {{ :; }}
+        for _once in 1; do
+        """
+    )
+    snippet = prelude + block + "\ndone\n"
     return subprocess.run(
         [posix_shell.require_bash(), "-c", snippet],
         cwd=str(tmp_path),
@@ -142,3 +150,32 @@ def test_given_malformed_existing_settings_local_json_when_launch_runs_then_it_r
     assert result.returncode == 0, result.stderr
     data = json.loads(settings_path.read_text())
     assert data["env"]["DISABLE_GROWTHBOOK"] == ""
+
+
+def test_given_missing_dot_claude_dir_when_launch_runs_then_it_creates_dir_and_sets_rc(tmp_path, toggle_block):
+    result = _run_toggle_block(tmp_path, "c", toggle_block)
+
+    assert result.returncode == 0, result.stderr
+    settings_path = tmp_path / SETTINGS_RELPATH
+    assert settings_path.exists()
+    data = json.loads(settings_path.read_text())
+    assert data["env"]["DISABLE_GROWTHBOOK"] == ""
+    assert data["remoteControlAtStartup"] is True
+
+
+def test_given_unwritable_dot_claude_when_launch_runs_then_rc_setup_fails_loudly(tmp_path, toggle_block):
+    (tmp_path / ".claude").write_text("not-a-directory")
+
+    result = _run_toggle_block(tmp_path, "c", toggle_block)
+
+    assert "Remote Control" in result.stderr
+    assert "refusing launch" in result.stderr
+
+
+def test_given_c_engine_when_script_generated_then_launch_and_resume_pass_remote_control_flag():
+    script = get_engine_script(
+        "c", "session-1", "c-session-1", "c-session-", "myproject", worktree_dir="/tmp/wt", project_name="myproject"
+    )
+    assert "--remote-control session-1" in script
+    assert '--remote-control session-1 --resume "$session_id" --name "$ai_name"' in script
+    assert '--remote-control session-1 --name "$ai_name"' in script
