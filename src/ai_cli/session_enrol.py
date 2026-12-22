@@ -78,8 +78,19 @@ def _script_recipe(name: str, engine: str, cwd: str, argv: list[str], script: Pa
                 raise ValueError
         launches = [shlex.split(line) for line in lines if line.startswith("run_agent claude ")]
         allowed = [
-            ["run_agent", "claude", "$claude_perms_flag", *settings, *resume, "--name", "$ai_name", *prompt]
+            [
+                "run_agent",
+                "claude",
+                "$claude_perms_flag",
+                *settings,
+                *remote_control,
+                *resume,
+                "--name",
+                "$ai_name",
+                *prompt,
+            ]
             for settings in ([], ["$claude_mode_settings_flag", "$claude_mode_settings"])
+            for remote_control in ([], ["--remote-control", meta["ai_name"]])
             for resume in ([], ["--resume", "$session_id"])
             for prompt in ([], ["$resume_msg"])
         ]
@@ -294,6 +305,7 @@ def _live_recipe(name: str, cwd: str, argv: list[str], host: str) -> tuple[dict,
         actual = launches(source)
         current = launches(replacement)
         current |= {line.replace(" $claude_mode_settings_flag $claude_mode_settings", "") for line in current}
+        current |= {line.replace(f" --remote-control {shlex.quote(ai_name)}", "") for line in current}
         if not actual or not actual <= current:
             raise ValueError
     except (OSError, UnicodeError, ValueError, KeyError, IndexError, TypeError) as exc:

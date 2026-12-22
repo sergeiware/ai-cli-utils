@@ -535,8 +535,19 @@ def get_engine_script(
     pi_flag_tokens = (" " + " ".join(shlex.quote(arg) for arg in pi_flags)) if pi_flags else ""
     pi_extra_tokens = (" " + " ".join(shlex.quote(arg) for arg in resolved_pi_args)) if resolved_pi_args else ""
     if engine == "c":
+        import tomllib as _tomllib
+
+        from . import config as _cfg
         from . import session_model as _session_model
 
+        _rc_required = True
+        try:
+            _cfg_path = _cfg._config_path()
+            if _cfg_path.is_file():
+                _raw_cfg = _tomllib.loads(_cfg_path.read_text(encoding="utf-8"))
+                _rc_required = bool(_cfg.read_restart_config(_raw_cfg).get("require_remote_control", True))
+        except Exception:
+            _rc_required = True
         policy = _session_model.load_policy()
         claude_policy_flags = (
             _session_model.claude_launch_flags(
@@ -549,12 +560,19 @@ def get_engine_script(
             if policy is not None
             else []
         )
+        _has_rc_flag = any(
+            arg in {"--remote-control", "--no-remote-control"} or arg.startswith("--remote-control=")
+            for arg in resolved_claude_args
+        )
+        claude_rc_flags = ["--remote-control", ai_name] if (_rc_required and not _has_rc_flag) else []
         claude_extra_flags = [
             *claude_policy_flags,
+            *claude_rc_flags,
             *_session_model.claude_append_system_prompt_flags(resolved_claude_args),
             *resolved_claude_args,
         ]
     else:
+        _rc_required = False
         claude_extra_flags = []
     claude_flag_tokens = (" " + " ".join(shlex.quote(arg) for arg in claude_extra_flags)) if claude_extra_flags else ""
     codex_extra_tokens = (
@@ -2199,20 +2217,33 @@ def get_engine_script(
       # launch and every restart, not just first run, since it sits
       # ahead of every run_agent invocation below.
       if [[ "$engine" == "c" ]]; then
-        python3 -c "
+        if ! python3 -c "
 import json, os
 path = '.claude/settings.local.json'
+os.makedirs(os.path.dirname(path), exist_ok=True)
 data = {{}}
 if os.path.exists(path):
     try:
         with open(path) as f:
             data = json.load(f)
+        if not isinstance(data, dict):
+            data = {{}}
     except Exception:
         data = {{}}
-data.setdefault('env', {{}})['DISABLE_GROWTHBOOK'] = ''
+env_block = data.setdefault('env', {{}})
+if not isinstance(env_block, dict):
+    env_block = {{}}
+    data['env'] = env_block
+env_block['DISABLE_GROWTHBOOK'] = ''
+if {"True" if _rc_required else "False"}:
+    data['remoteControlAtStartup'] = True
 with open(path, 'w') as f:
     json.dump(data, f, indent=2)
-" 2>/dev/null || true
+"; then
+          _ai_emit error session "failed to prepare .claude/settings.local.json for Remote Control; refusing launch"
+          _ai_persist_exit unknown '{{"reason":"remote-control pre-launch setup failed"}}'
+          break
+        fi
       fi
 
     # BEGIN PINNED RESTART resolution
