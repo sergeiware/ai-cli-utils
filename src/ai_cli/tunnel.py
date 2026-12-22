@@ -397,7 +397,7 @@ def _linux_display_env(x11_socket_dir: Path | None = None) -> dict[str, str]:
     ``XAUTHORITY`` even though a real graphical session is running for this user.
     Without them, Chrome's Ozone platform auto-detection falls back to X11, finds
     no ``$DISPLAY``, and exits immediately -- the CDP port never opens, independent
-    of retry duration (KC-qx6). Only fill in what is genuinely missing from the
+    of retry duration. Only fill in what is genuinely missing from the
     caller's own environment; never override an explicit value.
 
     Returns an empty dict off Linux, and the early return is load-bearing rather
