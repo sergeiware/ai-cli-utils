@@ -238,12 +238,18 @@ def session_scope_slice(session: str) -> str | None:
     return name if session and len(name) <= _UNIT_NAME_MAX else None
 
 
-def session_scope_blocks(slice_name: str | None) -> tuple[str, str, str, str]:
+def session_scope_blocks(
+    slice_name: str | None,
+    cgroup_limits: _config.SessionCgroupLimits | None = None,
+) -> tuple[str, str, str, str]:
     """The lines that run the agent in its own scope under ``slice_name`` and stop that slice.
 
     Returns the run_agent argument save, wrapper and fallback, and the supervisor cleanup
     that stops the slice once no process is left in it, each bracketed so a program
     rendered without them still certifies. All four are empty when ``slice_name`` is None.
+    When ``cgroup_limits`` carries one or more bounds, the wrapper applies them to
+    ``slice_name`` with ``systemctl --user set-property --runtime`` before starting the
+    scope so both the agent and any sibling tool cgroups share the bound.
     """
     if slice_name is None:
         return "", "", "", ""
@@ -251,11 +257,30 @@ def session_scope_blocks(slice_name: str | None) -> tuple[str, str, str, str]:
     prefix = shlex.join(
         ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--slice={slice_name}", "--", "sh", "-c"]
     )
+    apply_limits = ""
+    if cgroup_limits is not None and not cgroup_limits.is_empty():
+        set_prop = shlex.join(
+            [
+                "systemctl",
+                "--user",
+                "set-property",
+                "--runtime",
+                "--",
+                slice_name,
+                *cgroup_limits.systemd_properties(),
+            ]
+        )
+        apply_limits = (
+            "        if command -v systemctl >/dev/null 2>&1; then\n"
+            f'          _ai_scope_prop_err=$({set_prop} 2>&1) || _ai_emit warning start "systemctl could not apply cgroup limits to "{unit}": $_ai_scope_prop_err"\n'
+            "        fi\n"
+        )
     save = '    # BEGIN SESSION SCOPE argv\n      _ai_scope_argv=("$@")\n    # END SESSION SCOPE\n'
     wrap = (
         "    # BEGIN SESSION SCOPE wrap\n"
         '      _ai_scope_marker=""\n'
         '      if ! ${_ai_scope_off:-false} && [[ -S "${XDG_RUNTIME_DIR:-}/systemd/private" && -w "$_ai_state_dir/sessions" ]] && command -v systemd-run >/dev/null 2>&1; then\n'
+        f"{apply_limits}"
         '        _ai_scope_marker="$_ai_state_dir/sessions/$tmux_session.scope-started"\n'
         '        rm -f "$_ai_scope_marker"\n'
         f'        set -- {prefix} {shlex.quote(_SCOPE_MARKER_WRITE)} "$_ai_scope_marker" "$@"\n'
@@ -809,10 +834,10 @@ def get_engine_script(
     _supervisor_gate_pid = ' "$_ai_supervisor_pid"' if _full_exit_option else ""
     _full_exit_check = shlex.join(lifecycle_command(registry_path()))
     _agent_run = WINDOWS_AGENT_RUN if windows else POSIX_AGENT_RUN
+    _scope_enabled = sys.platform.startswith("linux") and _config.per_session_scope_enabled(config_file_text())
     _scope_save, _scope_wrap, _scope_fallback, _scope_stop = session_scope_blocks(
-        session_scope_slice(session)
-        if sys.platform.startswith("linux") and _config.per_session_scope_enabled(config_file_text())
-        else None
+        session_scope_slice(session) if _scope_enabled else None,
+        _config.session_cgroup_limits(config_file_text()) if _scope_enabled else None,
     )
     _child_int_windows = WINDOWS_CHILD_INT if windows else ""
     _windows_prelude = ""
