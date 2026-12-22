@@ -568,6 +568,23 @@ def test_given_an_old_peer_snapshot_when_listed_then_the_footer_reports_its_age_
 
     assert re.search(r"\([1-9]\d* days old; stale\)", footer)
     assert "c-webapp-1" in out
+    row = next(r for r in _table(out)[1] if r["SESSION"] == "c-webapp-1")
+    assert "possibly out of date" in row["CAUSE"]
+
+
+def test_snapshot_note_formats_sub_hour_age_in_minutes():
+    from datetime import UTC, datetime, timedelta
+
+    from ai_cli import session_commands
+
+    now = datetime(2026, 12, 22, 3, 44, tzinfo=UTC)
+    recent = (now - timedelta(minutes=58)).isoformat().replace("+00:00", "Z")
+    note = session_commands._snapshot_note("host-b", recent, now)
+    assert "58 minutes old" in note
+    assert "0 hours old" not in note
+
+    one_min = (now - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
+    assert "1 minute old" in session_commands._snapshot_note("host-b", one_min, now)
 
 
 def test_given_canonical_sessions_without_runtime_rows_when_listed_then_both_hosts_appear(configured_fleet, tmp_path):
