@@ -2372,7 +2372,7 @@ def test_given_inspection_output_when_isolated_no_push_update_succeeds_then_writ
                     )
 
     assert exit_code == 0
-    assert "canonical-readme-sync.toml" in stderr
+    assert stderr == ""
     payload = json.loads(inspection_output.read_text())
     assert payload["exit_code"] == 0
     assert len(payload["delivered_updates"]) == 1
