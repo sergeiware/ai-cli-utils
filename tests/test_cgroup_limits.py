@@ -77,16 +77,38 @@ def test_given_config_file_with_cgroup_limits_when_read_then_limits_are_returned
     [
         "",
         "[session]\nauto_restart = true\n",
-        "[session.cgroup]\nmemory_high = 'invalid'\n",
         "not valid toml = [",
     ],
 )
-def test_given_missing_or_invalid_cgroup_config_when_read_then_empty_limits_returned(tmp_path: Path, body: str):
+def test_given_missing_or_unreadable_cgroup_config_when_read_then_empty_limits_returned(tmp_path: Path, body: str):
     cfg = tmp_path / "config.toml"
     if body:
         cfg.write_text(body, encoding="utf-8")
 
     assert config.session_cgroup_limits(cfg).is_empty()
+
+
+def test_given_invalid_cgroup_table_in_config_when_read_then_warning_names_bad_key_and_returns_empty(
+    tmp_path: Path, capsys
+):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[session.cgroup]\nmemory_high = "invalid"\n', encoding="utf-8")
+
+    assert config.session_cgroup_limits(cfg).is_empty()
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    assert "session.cgroup.memory_high" in combined
+    assert "cgroup resource limits were skipped" in combined
+
+
+def test_given_non_table_cgroup_value_in_config_when_read_then_warning_is_emitted(tmp_path: Path, capsys):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[session]\ncgroup = "8G"\n', encoding="utf-8")
+
+    assert config.session_cgroup_limits(cfg).is_empty()
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    assert "session.cgroup must be a table" in combined
 
 
 def test_given_linux_script_with_cgroup_limits_when_rendered_then_slice_properties_are_applied(

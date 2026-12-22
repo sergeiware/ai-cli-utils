@@ -593,18 +593,26 @@ def parse_session_cgroup_limits(table: Mapping[str, object]) -> SessionCgroupLim
 def session_cgroup_limits(path: str | Path) -> SessionCgroupLimits:
     """``[session.cgroup]`` in the config file at ``path``, read now; never raises.
 
-    Returns an empty :class:`SessionCgroupLimits` when the table is absent, unreadable,
-    malformed, or invalid so a config mistake never prevents a session from launching.
+    Returns an empty :class:`SessionCgroupLimits` when the table is absent or unreadable.
+    Emits one warning naming the offending key when ``[session.cgroup]`` is present but
+    invalid so a config mistake is visible without preventing the session from launching.
     """
     try:
         section = tomllib.loads(Path(path).read_text(encoding="utf-8")).get("session", {})
-        if not isinstance(section, dict):
-            return SessionCgroupLimits()
-        cgroup = section.get("cgroup")
-        if not isinstance(cgroup, dict) or not cgroup:
-            return SessionCgroupLimits()
-        return parse_session_cgroup_limits(cgroup)
     except Exception:
+        return SessionCgroupLimits()
+    if not isinstance(section, dict) or "cgroup" not in section:
+        return SessionCgroupLimits()
+    cgroup = section["cgroup"]
+    if not isinstance(cgroup, dict):
+        _out.warning(Tag.CONFIG, "load", "session.cgroup must be a table; cgroup resource limits were skipped")
+        return SessionCgroupLimits()
+    if not cgroup:
+        return SessionCgroupLimits()
+    try:
+        return parse_session_cgroup_limits(cgroup)
+    except ValueError as exc:
+        _out.warning(Tag.CONFIG, "load", f"{exc}; cgroup resource limits were skipped")
         return SessionCgroupLimits()
 
 
