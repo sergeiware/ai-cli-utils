@@ -265,6 +265,19 @@ stale_session_timeout = 15
 ## its worktree sync and its tmux handoff. It then reattaches to the session that launch
 ## started, or, if the wait runs out, refuses and names the other launch's pid. Default 120.
 # launch_lock_timeout_seconds = 120
+## On Linux with a systemd user manager, run each session's agent in its own transient
+## scope under `ai_cli-<session>.slice`. Default true; set false to disable scopes.
+# per_session_scope = true
+
+# [session.cgroup]
+## Optional Linux systemd cgroup v2 resource limits applied at runtime to each session's
+## `ai_cli-<session>.slice` (covering both the agent scope and sibling tool cgroups).
+## Omit or leave commented out to apply no resource caps. Ignored on macOS and Windows.
+# memory_high = "8G"
+# memory_max = "12G"
+# memory_swap_max = "0"
+# tasks_max = 512
+# cpu_quota = "200%"
 
 [resume_restore]
 ## A command run before every Claude Code resume (`ai c`, its automatic restarts and the

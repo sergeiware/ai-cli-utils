@@ -373,3 +373,58 @@ def test_given_no_reachable_user_manager_when_the_session_script_exits_then_it_n
     calls = _exit_supervisor(tmp_path, _script("c-session-1"), "c-session-1", tools, runtime_dir, shell)
 
     assert calls == []
+
+
+def test_given_cgroup_limits_configured_when_the_agent_starts_then_systemctl_bounds_the_slice_before_scope(
+    tmp_path, tools, runtime_dir, shell
+):
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "ai-cli-utils" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(
+        '[session.cgroup]\nmemory_high = "8G"\nmemory_max = "12G"\nmemory_swap_max = "0"\ntasks_max = 512\ncpu_quota = "200%"\n',
+        encoding="utf-8",
+    )
+    _fake_systemctl(tools, tmp_path / "systemctl.log")
+    _fake_systemd_run(tools, tmp_path / "systemd-run.log")
+
+    pids, recorded, emitted = _run(tmp_path, _script("c-session-1"), "c-session-1", tools, runtime_dir, shell=shell)
+
+    assert _calls(tmp_path / "systemctl.log") == [
+        [
+            "--user",
+            "set-property",
+            "--runtime",
+            "--",
+            _SLICE,
+            "MemoryAccounting=yes",
+            "MemoryHigh=8G",
+            "MemoryMax=12G",
+            "MemorySwapMax=0",
+            "TasksAccounting=yes",
+            "TasksMax=512",
+            "CPUAccounting=yes",
+            "CPUQuota=200%",
+        ]
+    ]
+    assert len(_scope_calls(tmp_path)) == 1
+    assert recorded == pids
+    assert emitted == []
+
+
+def test_given_systemctl_set_property_fails_when_the_agent_starts_then_it_warns_and_still_launches(
+    tmp_path, tools, runtime_dir, shell
+):
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "ai-cli-utils" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('[session.cgroup]\nmemory_high = "8G"\n', encoding="utf-8")
+    _executable(
+        tools / "systemctl",
+        f"#!{sys.executable}\nimport sys\nsys.stderr.write('controller not delegated\\n')\nsys.exit(1)\n",
+    )
+    _fake_systemd_run(tools, tmp_path / "systemd-run.log")
+
+    pids, recorded, emitted = _run(tmp_path, _script("c-session-1"), "c-session-1", tools, runtime_dir, shell=shell)
+
+    assert recorded == pids
+    assert len(pids) == 1
+    assert any("could not apply cgroup limits" in line and "controller not delegated" in line for line in emitted)

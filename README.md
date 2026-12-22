@@ -53,6 +53,7 @@ A launch checks that the installed package is current, resolves the session's na
 | **Session launch** | `ai c 1`, `ai g 1`, `ai p 1`, `ai cx 1` start Claude Code, Antigravity, Pi or Codex in a named tmux session; the same command attaches to a running session, and `-r` resumes a stopped one |
 | **Auto-restart** | The session's supervisor restarts the agent when it exits, resuming the same conversation; Ctrl+C in the stop window or `ai exit-session` ends the session |
 | **Git worktree isolation** | Each session gets its own worktree, `.worktrees/NAME` on branch `wt-NAME`, so parallel sessions never share a branch |
+| **Cgroup isolation (Linux)** | On Linux with a systemd user manager, each session runs in its own `ai_cli-<session>.slice` with optional `[session.cgroup]` memory, swap, task, and CPU limits |
 | **Human session names** | `ai c` names each new session with a short human first name (for example `ada`) from a shared registry (git ref, Dolt or SQLite); `ai locate-session` finds which host holds one, and `ai reconcile-names` frees the names of retired sessions |
 | **Session migration** | `ai migrate-session OLD NEW` renames a session and carries its worktree, branch, transcripts, virtual environments, tasks and issues; `--finish` completes whatever was left while the new session ran |
 | **Session lifecycle** | `ai sessions list/stop/wind-down/relaunch` with durable run state per session; `ai -X/--restart-session` restarts a session behind safety gates; `ai sessions relaunch --boot` brings sessions back after a reboot |
@@ -567,7 +568,7 @@ read at each exit, so an edit applies at the next one. A session whose relaunch 
 owner set to `never` (`ai sessions policy <slug> never`) is not restarted either, and the
 exit says so. A running probe follows `[session] auto_restart`.
 
-#### One systemd scope per session (Linux)
+#### Per-session cgroup isolation and resource limits (Linux)
 
 On Linux with a running systemd user manager, the wrapper starts each agent in a transient
 scope under a slice of its own session, `ai_cli-<session>.slice`, with the session name
@@ -578,8 +579,27 @@ restart, environment and display wrappers still apply inside it.
 Claude Code puts the cgroup it runs every Bash tool command in, `claude-code-bash`, next to
 its own cgroup. Without a scope every session started from one service shares that cgroup
 and its memory limit, so one session's heavy command reclaims and swaps the memory of every
-other session's tools. In its own slice each session gets its own `claude-code-bash`. No
-memory limit changes; only where the agent runs.
+other session's tools. In its own slice each session gets its own `claude-code-bash`.
+
+To enforce per-session cgroup v2 resource caps, add an optional `[session.cgroup]` table to
+`config.toml`:
+
+```toml
+[session.cgroup]
+memory_high = "8G"       # Soft memory throttle (K, M, G, or T)
+memory_max = "12G"       # Hard memory cap (strictly greater than memory_high)
+memory_swap_max = "0"    # Swap limit ("0" disables swap for the session slice)
+tasks_max = 512          # Maximum processes/threads in the slice
+cpu_quota = "200%"       # CPU time quota across cores (e.g. "200%" = 2 cores)
+```
+
+Every key in `[session.cgroup]` is optional; omit the table to isolate each session in its
+own slice without setting resource caps. When one or more limits are configured, the wrapper
+applies them at runtime to `ai_cli-<session>.slice` via
+`systemctl --user set-property --runtime` right before starting the transient scope, so both
+the agent scope and any sibling tool cgroups under that slice share the cap. If
+`systemctl set-property` fails (for example when a controller is not delegated), the session
+emits a warning with the error and still starts the agent.
 
 `systemd-run --scope` executes the command in its own process, so the pid the wrapper
 records and signals is still the agent's. The wrapper uses a scope only when `systemd-run`
@@ -595,8 +615,8 @@ slice every 0.2 s for up to 10 s and stops it once it is empty, so the user mana
 empty slice. A slice that still has processes, such as one a newer session of the same name
 now uses, is never stopped. macOS, Windows and Linux without a systemd
 user manager start the agent as before. Turn scopes off with
-`[session] per_session_scope = false`; it is read when the session script is written, so an
-edit applies at the session's next launch.
+`[session] per_session_scope = false`; both `per_session_scope` and `[session.cgroup]` are
+read when the session script is written, so edits apply at the session's next launch.
 
 #### Restarting an idle Claude Code session
 
