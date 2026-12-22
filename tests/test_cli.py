@@ -218,7 +218,7 @@ class TestCliDispatch:
                 ):
                     with pytest.raises(SystemExit):
                         cli()
-                    mock_exec.assert_called_once_with(uv_path, [uv_path, "tool", "upgrade", "ai-cli-utils"])
+                    mock_exec.assert_called_once_with(uv_path, [uv_path, "tool", "upgrade", "flok-cli"])
 
     def test_cli_when_internal_publish_event_then_publishes_event(self):
         with patch("sys.argv", ["ai", "internal", "publish-event", "sess1", "START"]):
@@ -2579,7 +2579,7 @@ class TestTriggerBackgroundUpdate:
         mock_popen.assert_called_once()
         # uv is invoked by resolved absolute path, so assert the whole argv rather
         # than membership of the bare name (which is no longer a list element).
-        assert mock_popen.call_args[0][0] == [uv_path, "tool", "upgrade", "ai-cli-utils"]
+        assert mock_popen.call_args[0][0] == [uv_path, "tool", "upgrade", "flok-cli"]
 
     def test_trigger_update_when_recent_then_skips(self, tmp_path):
         state_file = tmp_path / "update_check.json"

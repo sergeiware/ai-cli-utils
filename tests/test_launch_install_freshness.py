@@ -103,10 +103,10 @@ def launch_version_check(tmp_path, monkeypatch, project, state):
     monkeypatch.setenv("AI_HOST", "host-b")
     monkeypatch.delenv(SKIP_AUTO_UPDATE_ENV, raising=False)
     monkeypatch.setattr("ai_cli.config.get_xdg_state_home", lambda: state)
-    (project / "pyproject.toml").write_text('[project]\nname = "ai-cli-utils"\nversion = "1.2.0"\n', encoding="utf-8")
-    dist = tmp_path / "ai_cli_utils-1.3.0.dist-info"
+    (project / "pyproject.toml").write_text('[project]\nname = "flok-cli"\nversion = "1.2.0"\n', encoding="utf-8")
+    dist = tmp_path / "flok_cli-1.3.0.dist-info"
     dist.mkdir()
-    (dist / "METADATA").write_text("Name: ai-cli-utils\nVersion: 1.3.0\n", encoding="utf-8")
+    (dist / "METADATA").write_text("Name: flok-cli\nVersion: 1.3.0\n", encoding="utf-8")
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(sys, "argv", ["ai", "c", "7", "-R", "-p", "myproject", "-D"])
     update_calls = []

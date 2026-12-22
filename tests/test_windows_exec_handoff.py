@@ -120,4 +120,4 @@ def test_given_windows_when_upgrading_then_the_launcher_still_execs_so_uv_can_re
         pytest.raises(SystemExit),
     ):
         cli()
-    exec_call.assert_called_once_with(uv_path, [uv_path, "tool", "upgrade", "ai-cli-utils"])
+    exec_call.assert_called_once_with(uv_path, [uv_path, "tool", "upgrade", "flok-cli"])
