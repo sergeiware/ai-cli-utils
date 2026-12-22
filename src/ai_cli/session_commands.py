@@ -342,6 +342,8 @@ def sequence():
 def publish(now, tick):
     result = session_state_publish.publish(now=now, tick=tick)
     output.emit(output.Tag.SESSIONS, "sync", result.reason)
+    if not result.published and result.reason not in session_state_publish._ROUTINE_REASONS:
+        raise SystemExit(1)
 
 
 @sessions.command(
@@ -424,17 +426,20 @@ def _earlier_boot_gone(record: dict, boot: str | None) -> bool:
     return session_reconcile.liveness_blocker(record) is None
 
 
-def _snapshot_rows(host: str, doc: dict) -> list[session_list_view.Row]:
+def _snapshot_rows(host: str, doc: dict, *, stale: bool = False) -> list[session_list_view.Row]:
     rows = []
+    marker = "stale snapshot (possibly out of date)"
     for name, fields in doc["sessions"].items():
         if not isinstance(fields, dict) or fields.get("probe"):
             continue
+        base_cause = str(fields.get("cause") or "")
+        cause = (f"{base_cause}; {marker}" if base_cause else marker) if stale else base_cause
         rows.append(
             session_list_view.Row(
                 host=host,
                 name=str(name),
                 status=str(fields.get("run_state") or "unknown"),
-                cause=str(fields.get("cause") or ""),
+                cause=cause,
                 changed=str(fields.get("changed_at") or ""),
                 relaunch=str(fields.get("relaunch") or "auto"),
                 client_id=session_prune.client_for(str(name), fields),
@@ -446,19 +451,36 @@ def _snapshot_rows(host: str, doc: dict) -> list[session_list_view.Row]:
 _SNAPSHOT_STALE_AFTER = timedelta(days=7)
 
 
-def _snapshot_note(host: str, published_at: object, now: datetime) -> str:
+def _snapshot_timestamp(published_at: object) -> datetime | None:
     try:
         stamp = datetime.fromisoformat(str(published_at))
         if stamp.tzinfo is None:
-            raise ValueError
+            return None
+        return stamp
     except ValueError:
+        return None
+
+
+def _snapshot_is_stale(published_at: object, now: datetime) -> bool:
+    stamp = _snapshot_timestamp(published_at)
+    if stamp is None:
+        return True
+    return max(now - stamp, timedelta()) > _SNAPSHOT_STALE_AFTER
+
+
+def _snapshot_note(host: str, published_at: object, now: datetime) -> str:
+    stamp = _snapshot_timestamp(published_at)
+    if stamp is None:
         return f"{host}: published snapshot from an unknown time (age unavailable)"
     age = max(now - stamp, timedelta())
     if age.days:
         elapsed = f"{age.days} day{'s' if age.days != 1 else ''}"
-    else:
+    elif age.seconds >= 3600:
         hours = age.seconds // 3600
         elapsed = f"{hours} hour{'s' if hours != 1 else ''}"
+    else:
+        minutes = age.seconds // 60
+        elapsed = f"{minutes} minute{'s' if minutes != 1 else ''}"
     stale = "; stale" if age > _SNAPSHOT_STALE_AFTER else ""
     return f"{host}: published snapshot from {published_at} ({elapsed} old{stale})"
 
@@ -942,7 +964,7 @@ def list_sessions(
                             f"{host}: no readable session snapshot was published. Run `ai sessions publish` on {host}."
                         )
                     continue
-                rows += _snapshot_rows(host, published)
+                rows += _snapshot_rows(host, published, stale=_snapshot_is_stale(published.get("published_at"), now))
                 notes.append(_snapshot_note(host, published.get("published_at"), now))
     group = view["group_by"]
     canonical_rows = [
