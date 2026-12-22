@@ -1945,7 +1945,7 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
   the racy dual-GUID tracking: deleted `_evict_iterm2_guid` and
   `_get_current_iterm_session_id`, and the ITERM_SESSION_ID env-propagation from
   the launch/re-attach path. Panes display the engine-prefixed session id
-  (`c-sw-3` for Claude, `g-…` for Gemini/agy) so sessions stay visually
+  (`c-session-3` for Claude, `g-…` for Gemini/agy) so sessions stay visually
   distinguishable by engine.
 
 ### Removed
