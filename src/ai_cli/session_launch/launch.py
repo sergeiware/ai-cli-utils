@@ -1298,6 +1298,7 @@ def _resolve_launch_naming(
     config: dict,
     dry_run: bool,
     engine: str,
+    firstmate: bool = False,
     name: str,
     naming: "_session_identity._NamingRequest | None",
     probe: bool,
@@ -1325,20 +1326,19 @@ def _resolve_launch_naming(
                     raise _session_naming.naming_refusal(
                         "repo alias", project_prefix, f"use {registered_alias!r} for the owning repository"
                     )
-        legacy_titles = []
-        legacy_repo = None
+        legacy_titles, legacy_repo = [], None
         requested_title = _session_naming.launch_title(name)
         if requested_title.startswith(f"{project_prefix.lower()}-") and launch_naming.legacy_prefix:
             legacy_titles = (
-                [_session._session_slot_name(engine, item) for item in _session._tmux_session_names()]
-                if not bare
-                else []
+                [] if bare else [_session._session_slot_name(engine, i) for i in _session._tmux_session_names()]
             )
             legacy_repo = Path(_session.detect_repo_root() or _config._project_root(Path.cwd()))
             if (legacy_repo / ".worktrees" / requested_title).is_dir():
                 legacy_titles.append(requested_title)
         _host_alias = _session_naming.resolve_host_alias() if replay_recipe is not None else launch_naming.host_alias
-        _session_identity._refuse_alias_names(engine, naming, name, probe, reporter, project_prefix, _host_alias)
+        _session_identity._refuse_alias_names(
+            engine, naming, name, probe, reporter, project_prefix, _host_alias, firstmate=firstmate
+        )
         # Probe dispatch prepends its own marker to the user's slot or label.
         _session_naming.validate_launch_input(
             name.partition("-")[2] if probe else name,
@@ -2961,6 +2961,7 @@ def _do_session_launch(
         config=config,
         dry_run=dry_run,
         engine=engine,
+        firstmate=firstmate,
         name=name,
         naming=naming,
         probe=probe,
@@ -2970,7 +2971,6 @@ def _do_session_launch(
         reporter=reporter,
     )
     naming_prefix = launch_naming.prefix
-
     worktree_wanted = bool(config.get("worktree", {}).get("enabled", True)) and not no_worktree
 
     def resolve_identity(*, plan_only: bool) -> tuple[str, str]:
