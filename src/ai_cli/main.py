@@ -1583,7 +1583,7 @@ def cmd_copier_update(dry_run, project, inspect_output, no_isolate, no_push):
 
 
 @_cli_group.command("pr-sweep", help="List open organization PRs past an age and route each to its repo's owner")
-@click.option("-o", "--owner", default="iconosys", show_default=True, help="GitHub organization to sweep")
+@click.option("-o", "--owner", default="sergeiware", show_default=True, help="GitHub organization to sweep")
 @click.option("-a", "--min-age-hours", default=24, show_default=True, type=int, help="Only PRs open at least this long")
 @click.option(
     "-t",
