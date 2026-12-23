@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import uuid as uuid_module
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import NoReturn
@@ -53,7 +53,7 @@ from ..git_repair import (
 )
 from ..launch_logging import AGENT_DIAGNOSTIC_ENV, SESSION_LAUNCH_LOG_ENV, LaunchLog, record_identity
 from ..launch_reporter import LaunchReporter
-from ..output import Tag, Untagged
+from ..output import Tag
 from . import agy_once as _agy_once
 from . import claude_resume as _claude_resume
 from . import engine_command as _engine_command
@@ -62,6 +62,7 @@ from . import migration as _launch_migration
 from . import remote as _remote_launch
 from . import reuse_gate as _reuse_gate
 from . import terminal as _terminal
+from .engine_command import _print_agy_tmux_launch
 
 
 def _format_git_failure_detail(stderr: str | None, stdout: str | None, *, max_lines: int = 5) -> str:
@@ -165,32 +166,6 @@ def _print_launch_plan(
                 confined=confined,
                 extra_args=extra_args,
             )
-
-
-def _print_agy_tmux_launch(
-    record: Path,
-    cwd: Path,
-    target: str,
-    title: str,
-    command: str,
-    *,
-    sandbox: bool = False,
-    confined: bool = False,
-    extra_args: Sequence[str] = (),
-) -> None:
-    argv = _agy_session.launch_command(
-        command,
-        record,
-        cwd,
-        target,
-        title,
-        fresh=False,
-        route="paired-host-tmux" if target.startswith("g-r-") else "local-tmux",
-        sandbox=sandbox,
-        confined=confined,
-        extra_args=extra_args,
-    )
-    _out.raw(Untagged.SHELL_COMMAND, _agy_session.tmux_launch_line(target, cwd, argv))
 
 
 def _exit_missing_project_dir(project_name: str, project_dir: Path, source: str, relaunch: str) -> NoReturn:

@@ -143,6 +143,12 @@ def test_given_a_dry_run_with_an_override_when_launching_then_nothing_is_recorde
     assert not log.exists()
 
 
+def test_given_a_renamed_session_when_its_old_name_launches_then_it_continues(monkeypatch):
+    monkeypatch.setattr(reuse_gate, "_renamed_to", lambda _name: ["myproject-box-alpha"])
+
+    _require(monkeypatch, [_row("myproject-box-alpha")], name="1")
+
+
 def _unlisted(monkeypatch):
     def fail(_config):
         raise OSError("no list")

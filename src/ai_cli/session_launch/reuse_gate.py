@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from .. import config as _config
 from .. import firstmate as _firstmate
-from .. import session_list_view, session_naming
+from .. import name_registry, session_list_view, session_naming, session_prune
 from .. import session_run_state as state
 from ..launch_reporter import LaunchReporter
 
@@ -59,6 +59,22 @@ def _collect(config: dict) -> tuple[list[session_list_view.Row], list[str], str]
     doc = session_registry.load_registry()
     runtime_records, records = session_commands.runtime_session_records(doc)
     return session_commands.collect_session_rows(config, view, doc, runtime_records, records, scope)
+
+
+def _renamed_to(name: str) -> list[str]:
+    """The current titles of the renamed sessions ``name`` used to call."""
+    try:
+        catalog = name_registry.discover().registry
+        if catalog is None:
+            return []
+        snapshot = session_prune.catalog_snapshot(catalog, refresh=False)
+        return [
+            str(chain[-1]["new_title"])
+            for old in snapshot.migrations
+            if _names(old, name) and (chain := name_registry.rename_chain(snapshot, old))
+        ]
+    except (name_registry.RegistryError, OSError, ValueError):
+        return []
 
 
 def _remote_alias(config: dict, host: str) -> str:
@@ -141,7 +157,7 @@ def unlisted_refusal(error: str) -> str:
     """The message a refused launch prints when the session list cannot be read."""
     return "\n".join(
         [
-            f"No new session was started: the sessions that could be resumed cannot be listed ({error}). "
+            f"launch refused: no new session was started, the sessions that could be resumed cannot be listed ({error}). "
             "Nothing was reserved or created.",
             "",
             "To start a new session anyway, file the bug and give its id in the reason. The bug still gets fixed.",
@@ -203,7 +219,7 @@ def require_reuse(
         allow([])
         return
     rows = [row for row in rows if row.client == client]
-    if name and any(_names(_title(row), name) for row in rows):
+    if name and any(_names(_title(row), wanted) for row in rows for wanted in [name, *_renamed_to(name)]):
         return
     here = session_naming.machine_identity(local)
     repos = {value.casefold() for value in (project, project_prefix) if value}
