@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 
-from ai_cli import config, launch_reporter, session_list_view
+from ai_cli import config, launch_reporter, session_list_view, session_naming
 from ai_cli.canonical_worktrees import register_canonical_worktree
 from ai_cli.session_launch import reuse_gate
 
@@ -213,7 +213,11 @@ def _ai(repo, *args):
 
 
 @pytest.fixture
-def stopped_session(tmp_path):
+def stopped_session(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_HOST", "test-host")
+    aliases = config.get_xdg_config_home() / session_naming.ALIAS_FILENAME
+    aliases.parent.mkdir(parents=True, exist_ok=True)
+    aliases.write_text('[aliases]\ntest-host = "box"\n', encoding="utf-8")
     repo = tmp_path / "myproject"
     checkout = repo / ".worktrees" / "alpha"
     commit = ["-c", "user.name=user", "-c", "user.email=user@example.com", "commit", "-q", "--allow-empty"]
