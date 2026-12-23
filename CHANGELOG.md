@@ -9,6 +9,11 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 
 ## [Unreleased]
 
+### Fixed
+
+- A session that was running when the host began shutting down is relaunched at the next boot, instead of being recorded as closed by hand (Linux).
+- A session kept down by a full exit is relaunched at boot again once it has been started again. A policy set with `ai sessions policy` is unchanged.
+
 ## [0.9.1] - 2026-12-22
 
 ### Added

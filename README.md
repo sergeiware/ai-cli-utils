@@ -1491,7 +1491,9 @@ behave the same today); `never` keeps it down at boot, and an explicit
 stopping or exiting a session records why it ended and never changes its policy. Each record's
 `relaunch_set_by` says who wrote the policy. `ai sessions policy` writes `owner` and stamps
 `relaunch_changed_at`; it leaves `changed_at`, the run-state time `ai sessions list` shows as
-`CHANGED`, alone. A launch, enrolment or recovery writes `default` and never replaces an `owner`
+`CHANGED`, alone. A full exit that asks to stay down writes `exit`: the session stays down until
+someone starts it again, and that start returns it to the default. On Linux, an agent that exits
+while systemd is stopping the host is recorded as `host_reboot`, so the next boot relaunches it. A launch, enrolment or recovery writes `default` and never replaces an `owner`
 value. Probe sessions default to `never`; every other session defaults to `auto`.
 
 Older releases gave every enrolled or recovered session `never` without recording who chose it.

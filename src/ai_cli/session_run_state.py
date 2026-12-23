@@ -5,6 +5,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import subprocess
 import time
 import uuid
 from datetime import datetime
@@ -237,7 +239,8 @@ def default_relaunch(record: dict) -> None:
     """Give ``record`` the automatic boot policy unless one was chosen for it.
 
     ``relaunch_set_by`` records who wrote ``relaunch``: ``owner`` for ``ai sessions policy``,
-    ``default`` for an automatic writer (launch, enrolment, recovery, repair).
+    ``exit`` for a full exit that asked to stay down, which the session's next start undoes,
+    and ``default`` for an automatic writer (launch, enrolment, recovery, repair).
     The automatic policy is ``never`` for a probe and ``auto`` for every other session. It
     replaces only a missing policy or one an automatic writer set. An owner's value, and an
     unattributed value written before ``relaunch_set_by`` existed, are left as they are;
@@ -246,6 +249,22 @@ def default_relaunch(record: dict) -> None:
     if "relaunch" in record and record.get("relaunch_set_by") != "default":
         return
     record.update(relaunch="never" if record.get("probe") else "auto", relaunch_set_by="default")
+
+
+def _host_is_shutting_down() -> bool:
+    """Whether systemd is stopping the host.
+
+    Linux only: macOS and Windows offer no equivalent query here, so an exit during their
+    shutdown is still recorded as the wrapper reported it.
+    """
+    systemctl = shutil.which("systemctl")
+    if systemctl is None:
+        return False
+    try:
+        state = subprocess.run([systemctl, "is-system-running"], capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return state.stdout.strip() == "stopping"
 
 
 def stops_restart_after_exit(record: dict) -> bool:
@@ -533,6 +552,8 @@ def register(name: str, *, recipe: dict, host: str, new_start: bool = False, pro
         if new_start and not probe and existing.pop("probe", None) and existing.get("relaunch_set_by") != "owner":
             # An ordinary launch that takes a probe's title makes the record canonical again.
             existing.update(relaunch="auto", relaunch_set_by="default")
+        if new_start and existing.get("relaunch_set_by") == "exit":
+            existing.update(relaunch="never" if probe else "auto", relaunch_set_by="default")
         if new_start:
             existing.pop("remote_takeover", None)
             existing["boot_recipe"] = recipe
@@ -706,6 +727,9 @@ def mark(
             if cause == "manual_exit" and request.get("generation") == record.get("generation"):
                 settled = WIND_DOWN_CAUSE
                 details["wind_down_requested_at"] = request.get("at")
+            elif cause == "manual_exit" and _host_is_shutting_down():
+                settled = "host_reboot"
+                details["recorded_as"] = cause
             registry.record_exit(record["id"], cause=settled, evidence=details, at=now, _document=doc)
             record["supervisor_exit"] = dict(record["exit"])
             record["ended_at"] = now
@@ -816,14 +840,14 @@ def request_manual_exit(
             if any(targets.values()) and previous["targets"] != targets:
                 raise ValueError("cleanup identities differ from the committed exit")
             if prevent_relaunch and record.get("relaunch") != "never":
-                record.update(relaunch="never", relaunch_set_by="owner", relaunch_changed_at=registry._now())
+                record.update(relaunch="never", relaunch_set_by="exit", relaunch_changed_at=registry._now())
                 accepted.update(record)
                 return True
             accepted.update(record)
             return False
         now = registry._now()
         if prevent_relaunch:
-            record.update(relaunch="never", relaunch_set_by="owner", relaunch_changed_at=now)
+            record.update(relaunch="never", relaunch_set_by="exit", relaunch_changed_at=now)
         record.update(
             run_state="exited",
             changed_at=now,

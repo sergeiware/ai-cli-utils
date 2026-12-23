@@ -264,3 +264,53 @@ def test_given_stale_relaunch_argv_when_reattaching_then_relaunch_argv_syncs_to_
     updated = state.register("c-myproject-alpha", recipe=recipe, host="host-a", new_start=False)
     assert updated["relaunch_argv"] == ["ai", "c", "myproject-alpha"]
     assert record()["relaunch_argv"] == ["ai", "c", "myproject-alpha"]
+
+
+def _start_again(tmp_path):
+    state.register(
+        "c-session-1",
+        recipe={
+            "engine": "c",
+            "session_name": "c-session-1",
+            "owning_host": "host-a",
+            "argv": ["ai", "c", "1"],
+            "extra_args": [],
+            "options": {},
+            "cwd": str(tmp_path / "myproject"),
+            "project": "myproject",
+        },
+        host="host-a",
+        new_start=True,
+    )
+
+
+@pytest.mark.parametrize(("shutting_down", "cause"), [(True, "host_reboot"), (False, "manual_exit")])
+def test_given_clean_agent_exit_when_recorded_then_a_shutdown_is_not_a_manual_exit(
+    registered, monkeypatch, shutting_down, cause
+):
+    monkeypatch.setattr(state, "_host_is_shutting_down", lambda: shutting_down)
+
+    assert state.mark_exited("c-session-1", "manual_exit", {}, generation=registered, sequence=2)
+
+    assert state.cause(record(), "next-boot") == cause
+
+
+@pytest.mark.parametrize(("output", "expected"), [("stopping\n", True), ("running\n", False), ("degraded\n", False)])
+def test_given_systemd_state_when_asked_then_only_stopping_means_shutdown(monkeypatch, output, expected):
+    monkeypatch.setattr(state.shutil, "which", lambda name: "systemctl")
+    monkeypatch.setattr(state.subprocess, "run", lambda *a, **k: state.subprocess.CompletedProcess(a, 1, output, ""))
+
+    assert state._host_is_shutting_down() is expected
+
+
+@pytest.mark.parametrize(("set_by", "policy"), [("exit", "auto"), ("owner", "never")])
+def test_given_never_policy_when_started_again_then_only_an_exit_never_is_lifted(registered, tmp_path, set_by, policy):
+    def keep_down(doc):
+        doc["sessions"][0].update(relaunch="never", relaunch_set_by=set_by)
+        return True
+
+    registry._mutate(keep_down, timeout=2)
+
+    _start_again(tmp_path)
+
+    assert record()["relaunch"] == policy
