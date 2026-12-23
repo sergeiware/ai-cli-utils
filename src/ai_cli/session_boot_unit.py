@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -19,6 +20,8 @@ UNIT = "ai-session-relaunch"
 def _service_path(path: str, executable: str) -> str:
     """Keep durable tool directories and the installed entry point's directory."""
     executable_dir = Path(executable).parent
+    scratch = {Path("/tmp"), Path(tempfile.gettempdir())}
+    scratch = {root for root in scratch if not executable_dir.is_relative_to(root)}
     seen = set()
     entries = []
     for entry in [*path.split(os.pathsep), str(executable_dir)]:
@@ -26,7 +29,9 @@ def _service_path(path: str, executable: str) -> str:
         if not entry or directory in seen:
             continue
         if directory != executable_dir and (
-            not directory.is_dir() or {".worktrees", ".direnv"}.intersection(directory.parts)
+            not directory.is_dir()
+            or {".worktrees", ".direnv"}.intersection(directory.parts)
+            or any(directory.is_relative_to(root) for root in scratch)
         ):
             continue
         seen.add(directory)

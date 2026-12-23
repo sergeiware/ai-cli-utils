@@ -474,3 +474,11 @@ def test_given_invalid_boot_after_units_when_managed_then_refused_in_output_and_
     assert any("session_relaunch.boot_after_units" in rec.getMessage() for rec in caplog.records)
     assert not unit.calls
     assert not any(path.exists() for path in unit.files())
+
+
+def test_given_a_scratch_directory_on_the_path_when_the_unit_path_is_built_then_it_is_left_out(tmp_path):
+    path = os.pathsep.join([str(tmp_path), "/usr/bin"])
+
+    built = boot._service_path(path, "/usr/bin/env")
+
+    assert built.split(os.pathsep) == ["/usr/bin"]
