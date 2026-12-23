@@ -1018,7 +1018,7 @@ def list_sessions(
     if as_json:
         output.raw(Untagged.JSON, json.dumps(records))
         return
-    deduped, notes, local = collect_session_rows(cfg, view, doc, runtime_records, records, scope)
+    deduped, notes, local = collect_session_rows(cfg, view, doc, runtime_records, records, scope or view["scope"])
     if narrowed:
         notes.insert(0, narrowed)
     group = view["group_by"]
