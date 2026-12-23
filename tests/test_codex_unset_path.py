@@ -12,6 +12,9 @@ from ai_cli.session_launch.launch import _check_engine_prerequisites
 @pytest.mark.skipif(os.name != "posix", reason="POSIX defines the default shell search path")
 def test_given_unset_path_when_user_codex_is_found_then_default_tools_remain_available(tmp_path, monkeypatch):
     """This boundary owns PATH; a real child checks both shell and Codex lookup."""
+    monkeypatch.delenv("PATH", raising=False)
+    if shutil.which("codex"):
+        pytest.skip("the system default PATH already has Codex")
     home = tmp_path / "home"
     user_bin = home / ".local" / "bin"
     user_bin.mkdir(parents=True)
@@ -19,9 +22,6 @@ def test_given_unset_path_when_user_codex_is_found_then_default_tools_remain_ava
     codex.write_text("#!/bin/sh\nexit 0\n")
     codex.chmod(0o755)
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.delenv("PATH", raising=False)
-    if shutil.which("codex"):
-        pytest.skip("the system default PATH already has Codex")
 
     _check_engine_prerequisites(
         agy_argv=[],
