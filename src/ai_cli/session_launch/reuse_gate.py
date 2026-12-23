@@ -123,14 +123,31 @@ def refusal(engine: str, project_prefix: str, offers: list[Offer], numbered: lis
     lines += [
         "",
         "A new session is allowed only when one of these is true:",
+        "  - none of the sessions above fits this work",
         "  - every session above is busy, or should not take more work (for example one epic needs its own owner)",
         "  - the work must run on this machine and the sessions above are on another one",
-        "  - a session above is broken: resume it first, report or fix the bug, and cite it in the reason",
+        "  - a resume is broken: file the bug, give its id in the reason, bypass and go on; the bug still gets fixed",
         "  - the owner authorized a new session",
-        f'Then repeat your command with {"/".join(OVERRIDE_OPTS)} "<which one, in a sentence>". '
-        "The reason is recorded.",
+        _bypass("which one, in a sentence"),
     ]
     return "\n".join(lines)
+
+
+def _bypass(what: str) -> str:
+    return f'Then repeat your command with {"/".join(OVERRIDE_OPTS)} "<{what}>". The reason is recorded.'
+
+
+def unlisted_refusal(error: str) -> str:
+    """The message a refused launch prints when the session list cannot be read."""
+    return "\n".join(
+        [
+            f"No new session was started: the sessions that could be resumed cannot be listed ({error}). "
+            "Nothing was reserved or created.",
+            "",
+            "To start a new session anyway, file the bug and give its id in the reason. The bug still gets fixed.",
+            _bypass("why, with the bug id"),
+        ]
+    )
 
 
 def _record_override(entry: dict) -> Path:
@@ -158,10 +175,32 @@ def require_reuse(
     client = session_list_view.CLIENTS.get(_CLIENT_IDS.get(engine, ""))
     if client is None:
         return
+    reason = override.strip()
+
+    def allow(offered: list[str]) -> None:
+        if dry_run:
+            reporter.warning("session", f"new session override: {reason} (dry run, not recorded)")
+            return
+        path = _record_override(
+            {
+                "at": datetime.now(UTC).isoformat(timespec="seconds"),
+                "client": _CLIENT_IDS[engine],
+                "repo": project_prefix.lower(),
+                "name": name,
+                "remote": remote,
+                "reason": reason,
+                "offered": offered,
+            }
+        )
+        reporter.warning("session", f"new session override recorded in {path}: {reason}")
+
     try:
         rows, _, local = _collect(config)
     except Exception as exc:
-        reporter.warning("session", f"reusable sessions could not be listed ({type(exc).__name__}); not checked")
+        if not reason:
+            reporter.error("session", unlisted_refusal(type(exc).__name__))
+            sys.exit(1)
+        allow([])
         return
     rows = [row for row in rows if row.client == client]
     if name and any(_names(_title(row), name) for row in rows):
@@ -199,22 +238,7 @@ def require_reuse(
         for note in notes:
             reporter.warning("session", note)
         return
-    reason = override.strip()
     if not reason:
         reporter.error("session", refusal(engine, project_prefix, offers, sorted(numbered), notes))
         sys.exit(1)
-    if dry_run:
-        reporter.warning("session", f"new session override: {reason} (dry run, not recorded)")
-        return
-    path = _record_override(
-        {
-            "at": datetime.now(UTC).isoformat(timespec="seconds"),
-            "client": _CLIENT_IDS[engine],
-            "repo": project_prefix.lower(),
-            "name": name,
-            "remote": remote,
-            "reason": reason,
-            "offered": [offer.title for offer in offers],
-        }
-    )
-    reporter.warning("session", f"new session override recorded in {path}: {reason}")
+    allow([offer.title for offer in offers])

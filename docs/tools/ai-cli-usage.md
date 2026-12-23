@@ -636,6 +636,8 @@ offered. It covers every client, `-R`, `-B` and `-d` launches; `-r`, `-t` and re
 are not checked. An unreachable peer does not block, and neither does a busy one when
 `[sessions_reuse] busy_command` exits 2 there.
 
+A launch is also refused when the session list cannot be read.
+
 `-O`/`--new-session-override "REASON"` starts a new session anyway. The reason is
 appended to `new-session-overrides.jsonl` in the state directory.
 

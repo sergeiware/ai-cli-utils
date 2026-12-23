@@ -143,6 +143,60 @@ def test_given_a_dry_run_with_an_override_when_launching_then_nothing_is_recorde
     assert not log.exists()
 
 
+def _unlisted(monkeypatch):
+    def fail(_config):
+        raise OSError("no list")
+
+    monkeypatch.setattr(reuse_gate, "_collect", fail)
+
+
+def _launch_unlisted(override):
+    reuse_gate.require_reuse(
+        engine="c",
+        name="beta",
+        project="myproject",
+        project_prefix="MYPROJECT",
+        config=CONFIG,
+        override=override,
+        firstmate=False,
+        remote=False,
+        dry_run=False,
+        reporter=launch_reporter.active(),
+    )
+
+
+def test_given_the_sessions_cannot_be_listed_when_a_new_name_launches_then_it_is_refused_with_the_bypass(
+    monkeypatch, capsys
+):
+    _unlisted(monkeypatch)
+
+    with pytest.raises(SystemExit) as stop:
+        _launch_unlisted("")
+
+    assert stop.value.code == 1
+    err = capsys.readouterr().err
+    assert "cannot be listed (OSError)" in err
+    assert "--new-session-override" in err
+
+
+def test_given_the_sessions_cannot_be_listed_when_launching_with_a_reason_then_it_is_recorded(monkeypatch):
+    _unlisted(monkeypatch)
+
+    _launch_unlisted("bug 12: the list fails")
+
+    log = config.get_xdg_state_home() / reuse_gate.OVERRIDE_LOG
+    entry = json.loads(log.read_text().splitlines()[-1])
+    assert entry["reason"] == "bug 12: the list fails"
+    assert entry["offered"] == []
+
+
+def test_given_a_refusal_when_printed_then_it_names_the_valid_bypass_reasons(monkeypatch, capsys):
+    err = _refused(monkeypatch, capsys, [_row("alpha")], name="beta")
+
+    assert "none of the sessions above fits this work" in err
+    assert "file the bug, give its id in the reason, bypass and go on" in err
+
+
 def _ai(repo, *args):
     launcher = Path(sys.executable).with_name("ai.exe" if sys.platform == "win32" else "ai")
     env = {key: value for key, value in os.environ.items() if key != "AI_CLI_SESSION_NAMES"}
