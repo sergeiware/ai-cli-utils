@@ -627,6 +627,18 @@ session and returns to the shell you launched from, the same as every other endi
 
 The result: the Session Name field in iTerm2's Edit Session → General tab is always set to the tmux session name (e.g. `c-ai-cli-2`, `c-r-session-1`), and the Session Title dropdown stays on "Name".
 
+#### Reuse before a new session
+
+A launch with a new name is refused, before any name is reserved, while a stopped or
+exited session of the same client and repo can be resumed here or on a host group peer.
+The refusal prints each resume command. Sessions whose name ends in a number are never
+offered. It covers every client, `-R`, `-B` and `-d` launches; `-r`, `-t` and relaunches
+are not checked. An unreachable peer does not block, and neither does a busy one when
+`[sessions_reuse] busy_command` exits 2 there.
+
+`-O`/`--new-session-override "REASON"` starts a new session anyway. The reason is
+appended to `new-session-overrides.jsonl` in the state directory.
+
 ### ai g
 
 ```bash
