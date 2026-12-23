@@ -303,6 +303,16 @@ def test_given_systemd_state_when_asked_then_only_stopping_means_shutdown(monkey
     assert state._host_is_shutting_down() is expected
 
 
+def test_given_the_systemd_query_breaks_when_asked_then_it_is_not_a_shutdown(monkeypatch):
+    def broken(*args, **kwargs):
+        raise TypeError("unusable process handle")
+
+    monkeypatch.setattr(state.shutil, "which", lambda name: "systemctl")
+    monkeypatch.setattr(state.subprocess, "run", broken)
+
+    assert state._host_is_shutting_down() is False
+
+
 @pytest.mark.parametrize(("set_by", "policy"), [("exit", "auto"), ("owner", "never")])
 def test_given_never_policy_when_started_again_then_only_an_exit_never_is_lifted(registered, tmp_path, set_by, policy):
     def keep_down(doc):

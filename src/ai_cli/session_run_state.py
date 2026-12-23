@@ -262,9 +262,9 @@ def _host_is_shutting_down() -> bool:
         return False
     try:
         state = subprocess.run([systemctl, "is-system-running"], capture_output=True, text=True, timeout=5, check=False)
-    except (OSError, subprocess.SubprocessError):
+        return state.stdout.strip() == "stopping"
+    except Exception:
         return False
-    return state.stdout.strip() == "stopping"
 
 
 def stops_restart_after_exit(record: dict) -> bool:
