@@ -1,0 +1,1 @@
+- `ai quota statusline-part` now renders the Claude weekly percentage from the quota state file (`[quota] state_file`), so it matches the other readers of that file. The local snapshot history is used only when the file holds no current week.
