@@ -326,6 +326,20 @@ class TestCmdCdpStart:
         assert [arg for arg in argv if arg.startswith("--class=")] == [expected]
         assert "--incognito" not in argv
 
+    @pytest.mark.parametrize(("args", "windowless"), [([], False), (["--no-window"], True)])
+    def test_given_the_cli_when_no_window_is_asked_then_chrome_gets_no_startup_window(self, tmp_path, args, windowless):
+        with (
+            patch("ai_cli.tunnel.get_xdg_state_home", return_value=tmp_path),
+            patch("ai_cli.tunnel.get_xdg_data_home", return_value=tmp_path),
+            patch("ai_cli.tunnel._find_chrome_binary", return_value="/usr/bin/chromium"),
+            patch("ai_cli.config.load_config", return_value={}),
+            patch("subprocess.Popen", return_value=MagicMock(pid=12345)) as mock_popen,
+            patch("urllib.request.urlopen"),
+        ):
+            CliRunner().invoke(_cli_group, ["cdp", "start", *args])
+
+        assert ("--no-startup-window" in mock_popen.call_args.args[0]) is windowless
+
     def test_when_readiness_poll_times_out_then_prints_warning(self, tmp_path, capsys):
         mock_proc = MagicMock()
         mock_proc.pid = 99
