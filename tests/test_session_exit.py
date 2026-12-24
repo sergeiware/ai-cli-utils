@@ -436,3 +436,9 @@ def test_target_whose_name_read_raises_systemerror_when_exiting_then_no_signal(r
     result = finish(running, agent=identity(child))
     assert not result.complete and result.errors
     assert child.poll() is None
+
+
+def test_given_full_exit_when_it_disables_relaunch_then_the_policy_is_marked_as_from_the_exit(running, child):
+    assert finish(running, agent=identity(child), prevent_relaunch=True).complete
+    child.wait(timeout=2)
+    assert record()["relaunch_set_by"] == "exit"
