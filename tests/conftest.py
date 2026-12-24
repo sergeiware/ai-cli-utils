@@ -2381,6 +2381,14 @@ def _reap_tmux_isolation_dirs_of_killed_runs():
 
 
 @pytest.fixture(autouse=True)
+def _no_sessions_to_reuse(monkeypatch):
+    """A launch under test sees no session to resume; the reuse gate's own tests supply theirs."""
+    from ai_cli.session_launch import reuse_gate
+
+    monkeypatch.setattr(reuse_gate, "_collect", lambda _config: ([], [], ""))
+
+
+@pytest.fixture(autouse=True)
 def _isolate_tmux_default_server(request, monkeypatch):
     """Point tmux's default server at a private, per-test directory.
 

@@ -190,6 +190,21 @@ tests = [
 reason = "the root conftest's import-time bootstrap removes credential-named variables from the test process before any test runs; it changes no test body, and these tests start a session with planted credentials and Git environment config and check what survives and that git still runs (D-20)"
 
 [[conftest_guards]]
+name = "no-sessions-to-reuse"
+units = ["_no_sessions_to_reuse"]
+tests = [
+    "tests/test_session_reuse_gate.py",
+    "tests/test_agy_session.py",
+    "tests/test_launch_reporter.py",
+    "tests/test_launch_retry_policy.py",
+    "tests/test_migrate_to_name.py",
+    "tests/test_remote_migration_collision.py",
+    "tests/test_session_migrate_on_launch.py",
+    "tests/test_session_registry.py",
+]
+reason = "the root conftest gives a launch under test an empty list of resumable sessions; it changes no test body that does not launch, and these tests drive the reuse refusal and the launch paths that run it"
+
+[[conftest_guards]]
 name = "canonical-registry-guard"
 units = ["_guard_real_canonical_worktree_registry"]
 tests = ["tests/test_canonical_registry_isolation.py"]
