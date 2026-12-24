@@ -3,7 +3,7 @@
 import contextlib
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -14,13 +14,14 @@ from .. import direnv_setup as _direnv_setup
 from .. import iterm2 as _iterm2
 from .. import iterm2_restore as _iterm2_restore
 from .. import launch_permissions as _launch_permissions
+from .. import output as _out
 from .. import pi_session as _pi_session
 from .. import session_model as _session_model
 from .. import session_naming as _session_naming
 from .. import session_script as _session_script
 from .. import tmux_ownership as _tmux_ownership
 from .. import transcript_restore as _transcript_restore
-from ..output import Tag
+from ..output import Tag, Untagged
 from . import claude_resume as _claude_resume
 
 
@@ -345,3 +346,29 @@ def build_tmux_env_flags(env: "Mapping[str, str]", *, launch_reason: str = "") -
             flags += ["-e", f"{var}={value}"]
     flags += ["-e", f"{_LAUNCH_REASON_VAR}={launch_reason}"]
     return flags
+
+
+def _print_agy_tmux_launch(
+    record: Path,
+    cwd: Path,
+    target: str,
+    title: str,
+    command: str,
+    *,
+    sandbox: bool = False,
+    confined: bool = False,
+    extra_args: Sequence[str] = (),
+) -> None:
+    argv = _agy_session.launch_command(
+        command,
+        record,
+        cwd,
+        target,
+        title,
+        fresh=False,
+        route="paired-host-tmux" if target.startswith("g-r-") else "local-tmux",
+        sandbox=sandbox,
+        confined=confined,
+        extra_args=extra_args,
+    )
+    _out.raw(Untagged.SHELL_COMMAND, _agy_session.tmux_launch_line(target, cwd, argv))
