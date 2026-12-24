@@ -13,6 +13,10 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 
 - A launch with a new session name is refused while a stopped or exited session of the same client and repo can be resumed, on this machine or a host group peer, or while the session list cannot be read. The refusal prints each resume command. `-O/--new-session-override "REASON"` starts a new session anyway and records the reason. `[sessions_reuse] busy_command` lets a busy peer's sessions stop blocking.
 
+### Added
+
+- `ai cdp start --no-window` (`-W`) starts the browser with no startup window.
+
 ## [0.9.1] - 2026-12-22
 
 ### Added
