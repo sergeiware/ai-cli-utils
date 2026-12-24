@@ -3255,6 +3255,10 @@ def _isolate_quota_state(tmp_path_factory, monkeypatch):
     _qdb.set_db_path(tmp_db)
     tmp_anchor = tmp_path_factory.mktemp("quota_anchor") / "quota-reset-anchor.txt"
     monkeypatch.setattr(_qdb, "_get_reset_anchor_path", lambda: tmp_anchor)
+    import ai_cli.quota as _quota
+
+    tmp_state = tmp_path_factory.mktemp("quota_state_file") / "quota.json"
+    monkeypatch.setattr(_quota, "_QUOTA_STATE_FILE_DEFAULT", str(tmp_state))
     try:
         yield
     finally:
