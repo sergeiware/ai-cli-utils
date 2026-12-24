@@ -1383,6 +1383,10 @@ class TestQuotaStatuslinePartAdaptiveLabels:
 
 
 class TestQuotaStatuslineReadsTheStateFile:
+    @pytest.fixture(autouse=True)
+    def _own_state_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("ai_cli.quota._QUOTA_STATE_FILE_DEFAULT", str(tmp_path / "quota.json"))
+
     @staticmethod
     def _write_state(pct, *, age_seconds=0):
         from ai_cli.quota import _quota_state_settings
