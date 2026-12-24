@@ -403,6 +403,7 @@ Launch Chrome with a CDP port
 | `-I` | `--no-incognito` |  | Use a normal (persistent) profile |
 | `-t` | `--tunnel` |  | Start an SSH tunnel alongside Chrome |
 | `-L` | `--forward` |  | Use forward tunnel (default: reverse) |
+| `-W` | `--no-window` |  | Start with no browser window, taking no focus |
 | `-h` | `--help` |  | Show this message and exit. |
 
 ## ai cdp status

@@ -2784,10 +2784,13 @@ def cmd_cdp_group():
 @click.option("-I", "--no-incognito", is_flag=True, help="Use a normal (persistent) profile")
 @click.option("-t", "--tunnel", is_flag=True, help="Start an SSH tunnel alongside Chrome")
 @click.option("-L", "--forward", is_flag=True, help="Use forward tunnel (default: reverse)")
-def cmd_cdp_start(port, profile, no_incognito, tunnel, forward):
+@click.option("-W", "--no-window", is_flag=True, help="Start with no browser window, taking no focus")
+def cmd_cdp_start(port, profile, no_incognito, tunnel, forward, no_window):
     config = _config.load_config()
     port = config.get("cdp", {}).get("port", 9222) if port is None else port
-    _tunnel._cmd_cdp_start(port, not no_incognito, config, tunnel=tunnel, forward=forward, profile=profile)
+    _tunnel._cmd_cdp_start(
+        port, not no_incognito, config, tunnel=tunnel, forward=forward, profile=profile, no_window=no_window
+    )
     sys.exit(0)
 
 

@@ -680,6 +680,7 @@ def _cmd_cdp_start(
     *,
     profile_directory: str | None = None,
     profile: str | None = None,
+    no_window: bool = False,
 ) -> None:
     state_dir = _cdp_state_dir(profile)
     pid_file = state_dir / f"cdp-{port}.pid"
@@ -768,6 +769,8 @@ def _cmd_cdp_start(
         # endpoint already requires local access.
         "--remote-allow-origins=*",
     ]
+    if no_window:
+        chrome_args.append("--no-startup-window")
     if incognito:
         chrome_args.append("--incognito")
     elif cdp_cfg.get("restore_session", True):

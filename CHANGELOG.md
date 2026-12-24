@@ -9,6 +9,10 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 
 ## [Unreleased]
 
+### Added
+
+- `ai cdp start --no-window` (`-W`) starts the browser with no startup window.
+
 ## [0.9.1] - 2026-12-22
 
 ### Added
