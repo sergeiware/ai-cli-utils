@@ -1271,6 +1271,18 @@ class TestCdpDispatch:
             (["start", "--tunnel"], {}, "_cmd_cdp_start", ((9222, True, {}), {"tunnel": True, "forward": False})),
             (["start", "-t"], {}, "_cmd_cdp_start", ((9222, True, {}), {"tunnel": True, "forward": False})),
             (["start", "-t", "-L"], {}, "_cmd_cdp_start", ((9222, True, {}), {"tunnel": True, "forward": True})),
+            (
+                ["start", "--no-window"],
+                {},
+                "_cmd_cdp_start",
+                ((9222, True, {}), {"tunnel": False, "forward": False, "no_window": True}),
+            ),
+            (
+                ["start", "-W"],
+                {},
+                "_cmd_cdp_start",
+                ((9222, True, {}), {"tunnel": False, "forward": False, "no_window": True}),
+            ),
             (["stop"], {}, "_cmd_cdp_stop", ((9222,), {"tunnel": False})),
             (["stop", "--port", "9333"], {}, "_cmd_cdp_stop", ((9333,), {"tunnel": False})),
             (["stop", "-p", "7777"], {}, "_cmd_cdp_stop", ((7777,), {"tunnel": False})),
@@ -1290,7 +1302,8 @@ class TestCdpDispatch:
                 with pytest.raises(SystemExit) as exc:
                     cli()
             calls = [(c.args, c.kwargs) for c in mock_handler.call_args_list]
-            if exc.value.code != 0 or calls != [(expected_args, {**expected_options, "profile": None})]:
+            defaults = {"no_window": False} if handler == "_cmd_cdp_start" else {}
+            if exc.value.code != 0 or calls != [(expected_args, {**defaults, **expected_options, "profile": None})]:
                 wrong.append((argv, exc.value.code, calls))
         assert wrong == []
 
