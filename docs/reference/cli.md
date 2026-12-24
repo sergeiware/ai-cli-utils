@@ -309,6 +309,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
 | `-u` | `--no-name` |  | With a label, drop the first name |
@@ -520,6 +521,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
 | `-u` | `--no-name` |  | With a label, drop the first name |
@@ -692,6 +694,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
 | `-u` | `--no-name` |  | With a label, drop the first name |
@@ -1149,6 +1152,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
 | `-u` | `--no-name` |  | With a label, drop the first name |
