@@ -752,6 +752,142 @@ def prune_sessions(dry_run, apply_changes):
         raise click.ClickException(f"{failures} candidate(s) could not be pruned")
 
 
+def collect_session_rows(
+    cfg: dict,
+    view: dict,
+    doc: dict,
+    runtime_records: list[dict],
+    records: list[dict],
+    scope: str,
+    *,
+    refresh: bool = True,
+) -> tuple[list[session_list_view.Row], list[str], str]:
+    """Every session row in ``scope``, deduplicated, with the source notes and this host's ID."""
+    local = _local_host(doc, cfg)
+    here = session_naming.machine_identity(local)
+    worktrees, _, snapshot, source_notes = _session_sources(refresh=refresh)
+    inventory = session_prune.Inventory(here, cfg, runtime_records, worktrees, snapshot, quick=True)
+    gone = {
+        name
+        for name, source in inventory.sources.items()
+        if not any(state.run_state(row) in session_list_view.ACTIVE for row in source.records)
+        and inventory.evidence(name).classification == "GONE"
+    }
+    rows = []
+    connections = []
+    for record, r in zip(runtime_records, records, strict=True):
+        local_gone = (
+            r["name"] in gone and record.get("kind") == "local" and here.matches(record.get("owning_host") or local)
+        )
+        row = session_list_view.Row(
+            host=local,
+            name=r["name"],
+            status=session_list_view.STALE if local_gone or r["earlier_boot_gone"] else r["run_state"],
+            cause=(
+                "no local session evidence"
+                if local_gone
+                else session_list_view.STALE_CAUSE
+                if r["earlier_boot_gone"]
+                else r["cause"]
+            ),
+            changed=r["changed_at"],
+            relaunch=r["relaunch"],
+            client_id=session_prune.client_for(r["name"], record),
+        )
+        (connections if record.get("kind") == "remote" else rows).append(row)
+    notes = []
+    for note in source_notes:
+        output.warning(output.Tag.SESSIONS, "list", note)
+    wanted: dict[str, bool] | None = {}
+    if scope != "host":
+        published_local = cfg.get("session_relaunch", {}).get("publish", {}).get("host") or local
+        # None means fleet scope. An empty group needs no snapshot fetch.
+        wanted, group_notes = (
+            _group_hosts(cfg, view["group_host"], local, published_local) if scope == "group" else (None, [])
+        )
+        notes += group_notes
+        if wanted is None or wanted:
+            snapshots = session_state_publish.read_snapshots()
+            if snapshots.problem:
+                notes.append(snapshots.problem)
+            hosts = snapshots.hosts if wanted is None else wanted
+            now = datetime.now(UTC)
+            for host in sorted(hosts):
+                if here.matches(host) or host == published_local:
+                    continue
+                published = snapshots.hosts.get(host)
+                if published is None and wanted is not None:
+                    former = config.fleet_former_host_ids(host) - {local, published_local}
+                    published = next((snapshots.hosts[old] for old in sorted(former) if old in snapshots.hosts), None)
+                if published is None:
+                    if snapshots.problem:
+                        continue
+                    if wanted and wanted[host]:
+                        notes.append(
+                            f"{host}: no snapshot matches this remote alias. "
+                            "Set [remote.machines.<alias>] host_id to its publication host ID "
+                            "and run `ai sessions publish` on that host."
+                        )
+                    else:
+                        notes.append(
+                            f"{host}: no readable session snapshot was published. Run `ai sessions publish` on {host}."
+                        )
+                    continue
+                rows += _snapshot_rows(host, published, stale=_snapshot_is_stale(published.get("published_at"), now))
+                notes.append(_snapshot_note(host, published.get("published_at"), now))
+    canonical_rows = [
+        session_list_view.Row(
+            row.host,
+            row.name,
+            session_list_view.STALE,
+            "no local session evidence",
+            row.changed,
+            row.relaunch,
+            row.client_id,
+            row.repo,
+        )
+        if here.matches(row.host) and row.name in gone
+        else row
+        for row in _canonical_rows(here, wanted, worktrees, snapshot)
+    ]
+    peer_identities = {
+        (row.client, state.canonical_name(row.name).casefold())
+        for row in (*rows, *canonical_rows)
+        if not here.matches(row.host)
+    }
+    rows += [
+        conn for conn in connections if (conn.client, state.canonical_name(conn.name).casefold()) not in peer_identities
+    ]
+    rows += canonical_rows
+    by_host_title, by_title = _catalog_metadata(here, snapshot)
+    worktrees_by_title = {
+        state.canonical_name(name).casefold(): entry
+        for entry in worktrees
+        if isinstance(name := entry.get("session_name"), str) and name
+    }
+    enriched = [_enrich_row(row, here, by_host_title, by_title, worktrees_by_title) for row in rows]
+    deduped = _dedupe_rows(enriched)
+    return deduped, notes, local
+
+
+def runtime_session_records(doc: dict) -> tuple[list[dict], list[dict]]:
+    """The registry's non-probe records and their run-state views."""
+    boot = registry.current_boot_id()
+    runtime_records = [record for record in doc["sessions"] if not record.get("probe")]
+    records = [
+        {
+            "name": r["name"],
+            "run_state": state.run_state(r),
+            "cause": state.cause(r) if state.run_state(r) == "exited" else "",
+            "changed_at": r.get("changed_at", ""),
+            "relaunch": r.get("relaunch", "auto"),
+            "earlier_boot_gone": _earlier_boot_gone(r, boot),
+        }
+        for r in runtime_records
+    ]
+    return runtime_records, records
+
+
 @sessions.command(
     "list",
     help="List sessions as a table grouped by host, active sessions first: every session in scope, active "
@@ -878,127 +1014,14 @@ def list_sessions(
     session_reconcile.reconcile()
     session_reconcile.age_out()
     doc = registry.load_registry()
-    boot = registry.current_boot_id()
-    runtime_records = [record for record in doc["sessions"] if not record.get("probe")]
-    records = [
-        {
-            "name": r["name"],
-            "run_state": state.run_state(r),
-            "cause": state.cause(r) if state.run_state(r) == "exited" else "",
-            "changed_at": r.get("changed_at", ""),
-            "relaunch": r.get("relaunch", "auto"),
-            "earlier_boot_gone": _earlier_boot_gone(r, boot),
-        }
-        for r in runtime_records
-    ]
+    runtime_records, records = runtime_session_records(doc)
     if as_json:
         output.raw(Untagged.JSON, json.dumps(records))
         return
-    local = _local_host(doc, cfg)
-    here = session_naming.machine_identity(local)
-    worktrees, _, snapshot, source_notes = _session_sources(refresh=True)
-    inventory = session_prune.Inventory(here, cfg, runtime_records, worktrees, snapshot, quick=True)
-    gone = {
-        name
-        for name, source in inventory.sources.items()
-        if not any(state.run_state(row) in session_list_view.ACTIVE for row in source.records)
-        and inventory.evidence(name).classification == "GONE"
-    }
-    rows = []
-    connections = []
-    for record, r in zip(runtime_records, records, strict=True):
-        local_gone = (
-            r["name"] in gone and record.get("kind") == "local" and here.matches(record.get("owning_host") or local)
-        )
-        row = session_list_view.Row(
-            host=local,
-            name=r["name"],
-            status=session_list_view.STALE if local_gone or r["earlier_boot_gone"] else r["run_state"],
-            cause=(
-                "no local session evidence"
-                if local_gone
-                else session_list_view.STALE_CAUSE
-                if r["earlier_boot_gone"]
-                else r["cause"]
-            ),
-            changed=r["changed_at"],
-            relaunch=r["relaunch"],
-            client_id=session_prune.client_for(r["name"], record),
-        )
-        (connections if record.get("kind") == "remote" else rows).append(row)
-    notes = [narrowed] if narrowed else []
-    for note in source_notes:
-        output.warning(output.Tag.SESSIONS, "list", note)
-    wanted: dict[str, bool] | None = {}
-    if scope != "host":
-        published_local = cfg.get("session_relaunch", {}).get("publish", {}).get("host") or local
-        # None means fleet scope. An empty group needs no snapshot fetch.
-        wanted, group_notes = (
-            _group_hosts(cfg, view["group_host"], local, published_local) if scope == "group" else (None, [])
-        )
-        notes += group_notes
-        if wanted is None or wanted:
-            snapshots = session_state_publish.read_snapshots()
-            if snapshots.problem:
-                notes.append(snapshots.problem)
-            hosts = snapshots.hosts if wanted is None else wanted
-            now = datetime.now(UTC)
-            for host in sorted(hosts):
-                if here.matches(host) or host == published_local:
-                    continue
-                published = snapshots.hosts.get(host)
-                if published is None and wanted is not None:
-                    former = config.fleet_former_host_ids(host) - {local, published_local}
-                    published = next((snapshots.hosts[old] for old in sorted(former) if old in snapshots.hosts), None)
-                if published is None:
-                    if snapshots.problem:
-                        continue
-                    if wanted and wanted[host]:
-                        notes.append(
-                            f"{host}: no snapshot matches this remote alias. "
-                            "Set [remote.machines.<alias>] host_id to its publication host ID "
-                            "and run `ai sessions publish` on that host."
-                        )
-                    else:
-                        notes.append(
-                            f"{host}: no readable session snapshot was published. Run `ai sessions publish` on {host}."
-                        )
-                    continue
-                rows += _snapshot_rows(host, published, stale=_snapshot_is_stale(published.get("published_at"), now))
-                notes.append(_snapshot_note(host, published.get("published_at"), now))
+    deduped, notes, local = collect_session_rows(cfg, view, doc, runtime_records, records, scope or view["scope"])
+    if narrowed:
+        notes.insert(0, narrowed)
     group = view["group_by"]
-    canonical_rows = [
-        session_list_view.Row(
-            row.host,
-            row.name,
-            session_list_view.STALE,
-            "no local session evidence",
-            row.changed,
-            row.relaunch,
-            row.client_id,
-            row.repo,
-        )
-        if here.matches(row.host) and row.name in gone
-        else row
-        for row in _canonical_rows(here, wanted, worktrees, snapshot)
-    ]
-    peer_identities = {
-        (row.client, state.canonical_name(row.name).casefold())
-        for row in (*rows, *canonical_rows)
-        if not here.matches(row.host)
-    }
-    rows += [
-        conn for conn in connections if (conn.client, state.canonical_name(conn.name).casefold()) not in peer_identities
-    ]
-    rows += canonical_rows
-    by_host_title, by_title = _catalog_metadata(here, snapshot)
-    worktrees_by_title = {
-        state.canonical_name(name).casefold(): entry
-        for entry in worktrees
-        if isinstance(name := entry.get("session_name"), str) and name
-    }
-    enriched = [_enrich_row(row, here, by_host_title, by_title, worktrees_by_title) for row in rows]
-    deduped = _dedupe_rows(enriched)
     groups = session_list_view.arrange(
         deduped,
         local_host=local,
