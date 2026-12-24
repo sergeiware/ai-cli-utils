@@ -70,6 +70,7 @@ def _session_command(engine: str):
         agy_recovery=(),
         take_over=False,
         firstmate=False,
+        new_session_override="",
     ):
         if remote_machine and not remote:
             raise click.UsageError("--remote-machine requires -R/--remote")
@@ -194,6 +195,7 @@ def _session_command(engine: str):
                 agy_recovery=agy_recovery,
                 take_over=take_over,
                 firstmate=firstmate,
+                new_session_override=new_session_override,
             )
         except Exception as exc:
             launch_log.record_exception(exc)
@@ -327,6 +329,13 @@ def _session_options(func):
     func = click.option("-u", "--no-name", is_flag=True, help="With a label, drop the first name")(func)
     func = click.option("-S", "--session-names", is_flag=True, help="Use a first name for this launch")(func)
     func = click.option("-R", "--remote", is_flag=True, help="Run session on the default remote machine")(func)
+    func = click.option(
+        "-O",
+        "--new-session-override",
+        default="",
+        metavar="REASON",
+        help=("Start a new session although a reusable one exists for this repo; REASON says why and is recorded"),
+    )(func)
     func = click.option(
         *_session_identity.SPLIT_OPTS,
         "split",
