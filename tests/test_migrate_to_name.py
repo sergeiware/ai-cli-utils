@@ -867,3 +867,17 @@ def test_given_a_first_named_session_when_migrated_to_another_first_name_by_hand
     assert code != 0
     assert "--to-name" in out + err
     assert (repo / ".worktrees" / f"{STEM}-firstmate-ada").is_dir()
+
+
+def test_given_every_free_name_is_close_to_a_held_one_when_reserving_then_one_is_still_taken(tmp_path, monkeypatch):
+    (tmp_path / "fleet").mkdir()
+    fleet = build_fleet(tmp_path / "fleet", monkeypatch, names=["bert", "bern", "berta"])
+    spare_slot = reg.Slot(
+        repo="myrepo", repo_alias="myrepo", host_alias="box", label=None, machine=HOST, client="claude-code"
+    )
+
+    first = reg.reserve_picked(fleet.registry, spare_slot, words=frozenset())
+    second = reg.reserve_picked(fleet.registry, spare_slot, words=frozenset())
+
+    assert first.name != second.name
+    assert {first.name, second.name} <= {"bert", "bern", "berta"}

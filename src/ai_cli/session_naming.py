@@ -57,7 +57,7 @@ import re
 import tempfile
 import tomllib
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import config as _config
@@ -958,6 +958,7 @@ class PickRequest:
     max_edit_distance: int = 1
     approved: frozenset[str] | None = None
     rejected: frozenset[str] = frozenset()
+    relax_when_crowded: bool = True
 
 
 def alias_letters(repo_alias: str) -> frozenset[str]:
@@ -1048,6 +1049,25 @@ def name_candidates(request: PickRequest) -> tuple[list[str], dict[str, int]]:
     return candidates, removed
 
 
+def _edit_distance(first: str, second: str) -> int:
+    row = list(range(len(second) + 1))
+    for i, a in enumerate(first, 1):
+        diagonal, row[0] = row[0], i
+        for j, b in enumerate(second, 1):
+            diagonal, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, diagonal + (a != b))
+    return row[-1]
+
+
+def _farthest_free(request: PickRequest) -> list[str]:
+    """The free names farthest from every held name, ignoring the two closeness filters."""
+    free, _ = name_candidates(replace(request, max_edit_distance=0, held_titles=frozenset()))
+    if not free:
+        return []
+    distance = {name: min((_edit_distance(name, held) for held in request.held), default=0) for name in free}
+    farthest = max(distance.values())
+    return [name for name in free if distance[name] == farthest]
+
+
 def pick_name(request: PickRequest, rng: random.Random | None = None) -> NamePick:
     """Pick a free name: the shortest length first, then the letter ladder, then at random.
 
@@ -1058,6 +1078,8 @@ def pick_name(request: PickRequest, rng: random.Random | None = None) -> NamePic
     never reaches a longer length.
     """
     candidates, removed = name_candidates(request)
+    if not candidates and request.relax_when_crowded:
+        candidates = _farthest_free(request)
     if not candidates:
         considered = len(request.generated | request.manual)
         if request.approved is not None:

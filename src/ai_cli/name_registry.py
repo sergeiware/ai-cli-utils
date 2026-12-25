@@ -1311,6 +1311,7 @@ def _spare_writes(
             max_edit_distance=int(policy.get("confusable", {}).get("max_edit_distance", 1)),
             approved=approved,
             rejected=host_rejected,
+            relax_when_crowded=False,
         )
         try:
             name = session_naming.pick_name(request, rng).name
