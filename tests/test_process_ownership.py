@@ -26,6 +26,7 @@ from process_ownership import (
     spawn_owned,
     spawn_owned_sleeper,
 )
+from process_wait import scaled
 
 # A child that starts a grandchild, reports the grandchild's pid, then waits. The
 # grandchild is what proves a group reap: a plain `terminate()` on the child
@@ -145,7 +146,7 @@ def test_given_a_leader_that_exited_before_a_sigterm_ignoring_grandchild_when_re
     assert proc.stdout is not None
     grandchild = int(proc.stdout.readline().strip())
     proc.stdout.close()
-    assert proc.wait(timeout=10) == 0, "the leader did not exit, so this proves nothing"
+    assert proc.wait(timeout=scaled(10)) == 0, "the leader did not exit, so this proves nothing"
     assert psutil.pid_exists(grandchild), "the grandchild never started, so this proves nothing"
 
     reap(proc)
@@ -189,7 +190,7 @@ def test_given_an_owned_root_when_tree_inspection_is_interrupted_then_the_root_i
         assert proc.poll() is not None, "the root survived interrupted tree cleanup"
     finally:
         proc.kill()
-        proc.wait(timeout=10)
+        proc.wait(timeout=scaled(10))
 
 
 def _raise_inside_an_owned_process(captured: list[int]) -> None:

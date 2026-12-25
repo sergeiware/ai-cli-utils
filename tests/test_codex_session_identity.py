@@ -17,6 +17,7 @@ import pytest
 from click.testing import CliRunner
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from process_ownership import reap_tree, spawn_owned_python
+from process_wait import scaled
 
 from ai_cli import session_launch_state as launch_state
 from ai_cli import session_registry as registry
@@ -178,7 +179,7 @@ def test_given_codex_session_when_exit_session_names_its_canonical_name_then_it_
     assert result.exit_code == 0, result.output
     assert "not registered" not in result.output
     assert _row(name)["supervisor_exit"]["cause"] == "manual_exit"
-    supervisor.wait(timeout=3)
+    supervisor.wait(timeout=scaled(3))
 
 
 def test_given_exit_session_run_inside_the_codex_agent_when_no_name_is_given_then_it_resolves_the_session(

@@ -13,6 +13,7 @@ import fake_agent_wake
 import pytest
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from launch_naming import stub_identity, titled
+from process_wait import scaled
 
 from ai_cli import main, retry
 from ai_cli.session_launch import agy_once as launch_agy_once
@@ -289,7 +290,9 @@ def test_given_watcher_exit_when_window_loop_runs_then_restarts_within_two_secon
         f"printf '%s\\n' \"$1\" >> {shlex.quote(str(pauses))}; "
         'count=$((count + 1)); if [ "$count" -ge 3 ]; then exit 0; fi; }; '
     )
-    completed = subprocess.run(["sh", "-c", clock + loop], capture_output=True, text=True, timeout=5, check=False)
+    completed = subprocess.run(
+        ["sh", "-c", clock + loop], capture_output=True, text=True, timeout=scaled(5), check=False
+    )
     assert completed.returncode == 0, completed.stderr
     assert starts.read_text().splitlines() == ["['service', 'watch', '--session', 'myproject-tst-ada']"] * 3
     assert [float(value) for value in pauses.read_text().splitlines()] == [2, 2, 2]

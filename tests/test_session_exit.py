@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 from process_ownership import reap, spawn_owned_python, spawn_owned_sleeper
+from process_wait import scaled
 
 from ai_cli import session_exit as exit_lib
 from ai_cli import session_registry as registry
@@ -68,7 +69,7 @@ def test_running_when_exited_then_state_precedes_every_signal(running, child, mo
     assert finish(running, agent=identity(child)).complete
     assert seen
     assert not state.mark_running("c-session-1", generation=running, sequence=10**30)
-    child.wait(timeout=2)
+    child.wait(timeout=scaled(2))
 
 
 def test_given_generation_fenced_exit_when_committed_then_relaunch_is_disabled_atomically(running, child, monkeypatch):
@@ -81,7 +82,7 @@ def test_given_generation_fenced_exit_when_committed_then_relaunch_is_disabled_a
 
     monkeypatch.setattr(psutil.Process, "send_signal", observe)
     assert finish(running, agent=identity(child), prevent_relaunch=True).complete
-    child.wait(timeout=2)
+    child.wait(timeout=scaled(2))
 
 
 def test_given_stale_generation_when_retiring_then_relaunch_is_unchanged(running):
@@ -137,7 +138,7 @@ def test_stopped_target_when_exiting_then_cont_precedes_term(running, child, mon
     monkeypatch.setattr(psutil.Process, "send_signal", observe)
     assert finish(running, agent=identity(child)).complete
     assert seen[:2] == [signal.SIGCONT, signal.SIGTERM]
-    child.wait(timeout=2)
+    child.wait(timeout=scaled(2))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX stop and continue signals")
@@ -169,7 +170,7 @@ def test_stopped_target_whose_status_reads_running_when_exiting_then_it_is_conti
     monkeypatch.setattr(psutil.Process, "status", misread)
     assert finish(running, agent=identity(child)).complete
     assert seen[:2] == [signal.SIGCONT, signal.SIGTERM]
-    assert child.wait(timeout=5) == -signal.SIGTERM
+    assert child.wait(timeout=scaled(5)) == -signal.SIGTERM
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX TERM resistance")
@@ -181,7 +182,7 @@ def test_survivor_when_exiting_then_identity_verified_before_kill(running):
     try:
         assert proc.stdout.readline() == b"ready\n"
         assert finish(running, agent=identity(proc)).complete
-        assert proc.wait(timeout=2) == -signal.SIGKILL
+        assert proc.wait(timeout=scaled(2)) == -signal.SIGKILL
     finally:
         proc.stdout.close()
         reap(proc)
@@ -190,7 +191,7 @@ def test_survivor_when_exiting_then_identity_verified_before_kill(running):
 def test_completed_exit_when_repeated_then_cleanup_is_idempotent(running, child):
     target = identity(child)
     assert finish(running, agent=target).complete
-    child.wait(timeout=2)
+    child.wait(timeout=scaled(2))
     first = record()
     assert finish(running, agent=target).complete
     assert record()["transition_seq"] == first["transition_seq"]
@@ -243,7 +244,7 @@ def test_failed_cleanup_when_retried_then_saved_targets_are_resumed(running, chi
     assert child.poll() is None
     assert exit_lib._cleanup is original
     assert finish(running).complete
-    child.wait(timeout=2)
+    child.wait(timeout=scaled(2))
     assert state.exit_teardown(record())["errors"] == []
 
 
@@ -301,8 +302,8 @@ def test_supervisor_and_agent_when_exited_then_both_terminate(running, child):
     supervisor = spawn_owned_sleeper()
     try:
         assert finish(running, agent=identity(child), supervisor=identity(supervisor)).complete
-        child.wait(timeout=2)
-        supervisor.wait(timeout=2)
+        child.wait(timeout=scaled(2))
+        supervisor.wait(timeout=scaled(2))
     finally:
         reap(supervisor)
 
@@ -372,7 +373,7 @@ def test_windows_target_when_exited_then_only_portable_signals_are_used(running,
     monkeypatch.setattr(psutil.Process, "send_signal", observe)
     assert finish(running, agent=identity(child)).complete
     assert seen == [signal.SIGTERM]
-    child.wait(timeout=2)
+    child.wait(timeout=scaled(2))
 
 
 def test_reattached_record_when_cleanup_retried_then_fence_and_targets_survive(running, child, monkeypatch):
@@ -394,7 +395,7 @@ def test_reattached_record_when_cleanup_retried_then_fence_and_targets_survive(r
     )
     assert not state.mark_running("c-session-1", generation=running, sequence=10**30)
     assert finish(running).complete
-    child.wait(timeout=2)
+    child.wait(timeout=scaled(2))
     assert record()["exit"] == record()["supervisor_exit"]
 
 
@@ -412,7 +413,7 @@ def test_safety_recovered_when_cleanup_retried_then_saved_targets_are_resumed(ru
     state.reconcile_safety()
     assert not state.mark_running("c-session-1", generation=running, sequence=10**30)
     assert finish(running).complete
-    child.wait(timeout=2)
+    child.wait(timeout=scaled(2))
 
 
 def test_empty_tmux_probe_when_exiting_then_unknown_ownership_refuses_signals(running, child, monkeypatch):
@@ -440,5 +441,5 @@ def test_target_whose_name_read_raises_systemerror_when_exiting_then_no_signal(r
 
 def test_given_full_exit_when_it_disables_relaunch_then_the_policy_is_marked_as_from_the_exit(running, child):
     assert finish(running, agent=identity(child), prevent_relaunch=True).complete
-    child.wait(timeout=2)
+    child.wait(timeout=scaled(2))
     assert record()["relaunch_set_by"] == "exit"

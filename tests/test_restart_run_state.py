@@ -14,6 +14,7 @@ import psutil
 import pytest
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from process_ownership import spawn_owned
+from process_wait import scaled
 from test_restart_supervisor import SESSION, _wait_for
 from test_restart_supervisor import supervisor_fixture as supervisor_fixture
 from test_session_lifecycle_script import shell_environment as shell_environment
@@ -347,7 +348,7 @@ def test_given_promotion_interrupt_when_ac_i_3_breaks_then_final_exit_persists_f
     finally:
         if process.poll() is None:
             process.terminate()
-            process.wait(timeout=5)
+            process.wait(timeout=scaled(5))
 
 
 def test_given_program_sending_the_single_pop_terminal_restore_when_compared_then_it_is_compatible(programs):
