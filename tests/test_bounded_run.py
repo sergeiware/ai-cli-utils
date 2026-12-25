@@ -10,6 +10,7 @@ from pathlib import Path
 
 import psutil
 import pytest
+from process_ownership import reap, spawn_owned
 
 from ai_cli import bounded_run
 
@@ -61,7 +62,7 @@ def test_given_a_caller_killed_during_a_slow_fetch_when_the_bound_expires_then_g
         " 'ext::sleep 60'], timeout=3, outlive_caller=True)\n"
     )
     source = Path(bounded_run.__file__).resolve().parent.parent
-    parent = subprocess.Popen([sys.executable, "-c", caller], env={**os.environ, "PYTHONPATH": str(source)})
+    parent = spawn_owned([sys.executable, "-c", caller], env={**os.environ, "PYTHONPATH": str(source)})
     try:
         deadline = time.monotonic() + 20
         while not (pid_file.exists() and pid_file.read_text()):
@@ -69,9 +70,9 @@ def test_given_a_caller_killed_during_a_slow_fetch_when_the_bound_expires_then_g
             time.sleep(0.05)
         git = psutil.Process(int(pid_file.read_text()))
         time.sleep(1)
-    finally:
         parent.kill()
         parent.wait()
-
-    assert git.is_running()
-    git.wait(timeout=30)
+        assert git.is_running()
+        git.wait(timeout=30)
+    finally:
+        reap(parent)
