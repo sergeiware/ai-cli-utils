@@ -1073,7 +1073,9 @@ def pick_name(request: PickRequest, rng: random.Random | None = None) -> NamePic
             )
         reasons = "; ".join(f"{reason}: {count}" for reason, count in removed.items() if count)
         raise NamePoolExhaustedError(
-            f"no free session name: all {considered} names in the database were filtered out ({reasons or 'none'})"
+            f"no free session name: all {considered} names in the database were filtered out ({reasons or 'none'}). "
+            "Free held names with `ai release-name NAME` (`ai list-names` shows them), "
+            "or add new ones with `ai add-name NAME`"
         )
     shortest = min(len(name) for name in candidates)
     at_length = [name for name in candidates if len(name) == shortest]

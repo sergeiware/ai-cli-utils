@@ -212,6 +212,7 @@ def test_given_a_max_length_inside_the_limits_when_migrated_then_the_name_is_no_
 
     assert code != 0
     assert "no free session name" in out + err or "no approved session name is free" in out + err
+    assert "ai release-name" in out + err
 
 
 def test_given_the_rename_failing_with_nothing_left_when_migrated_then_the_row_and_intent_are_released(
