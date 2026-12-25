@@ -224,9 +224,10 @@ def _identity_env(tmp_path: Path, engine: str) -> dict[str, str]:
     end = script.index("    # END RUN STATE", start)
     harness = tmp_path / "identity.sh"
     harness.write_text(
-        f"engine={engine}\nai_name={CANONICAL}\nunset CLAUDE_CODE_TASK_LIST_ID AI_SESSION_NAME\n"
+        f"engine={engine}\nai_name={CANONICAL}\nunset CLAUDE_CODE_TASK_LIST_ID AI_SESSION_NAME AGENT_WAKE_SESSION\n"
         f"{script[start:end]}\n"
-        'printf "AI_SESSION_NAME=%s\\nCLAUDE_CODE_TASK_LIST_ID=%s\\n" "${AI_SESSION_NAME-}" "${CLAUDE_CODE_TASK_LIST_ID-}"\n',
+        'printf "AI_SESSION_NAME=%s\\nCLAUDE_CODE_TASK_LIST_ID=%s\\n" "${AI_SESSION_NAME-}" "${CLAUDE_CODE_TASK_LIST_ID-}"\n'
+        'printf "AGENT_WAKE_SESSION=%s\\n" "${AGENT_WAKE_SESSION-}"\n',
         encoding="utf-8",
     )
     done = subprocess.run(
@@ -239,7 +240,9 @@ def _identity_env(tmp_path: Path, engine: str) -> dict[str, str]:
 @posix_only
 @pytest.mark.parametrize("engine", ["c", "cx", "g", "p"])
 def test_given_any_engine_when_the_agent_starts_then_it_sees_the_canonical_session_name(tmp_path, engine):
-    assert _identity_env(tmp_path, engine)["AI_SESSION_NAME"] == CANONICAL
+    env = _identity_env(tmp_path, engine)
+
+    assert (env["AI_SESSION_NAME"], env["AGENT_WAKE_SESSION"]) == (CANONICAL, CANONICAL)
 
 
 @posix_only

@@ -137,6 +137,7 @@ def test_given_configured_sandbox_when_launching_then_only_scoped_roots_and_sess
             str(path.resolve()) for path in [worktree, *roots[: len(paths)]]
         }
         assert overrides["shell_environment_policy.set.AI_SESSION_NAME"] == "test-session"
+        assert overrides["shell_environment_policy.set.AGENT_WAKE_SESSION"] == "test-session"
         assert overrides["sandbox_workspace_write.exclude_tmpdir_env_var"] is True
         assert overrides["sandbox_workspace_write.exclude_slash_tmp"] is True
 
