@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -104,6 +106,31 @@ async def _noop_callback(data):
     return None
 
 
+@pytest.fixture
+def configured_servers(monkeypatch):
+    """Drop the suite's unreachable server, so the config file decides."""
+    monkeypatch.delenv("AI_CLI_NATS_SERVERS")
+
+
+class TestServersFromTheEnvironment:
+    def test_given_a_child_process_of_a_test_when_it_opens_the_bus_then_the_live_server_is_not_used(self):
+        _write_config('[messaging]\nbackend = "nats"\nnats_servers = ["nats://localhost:4222"]\n')
+        code = "from ai_cli.event_bus import open_bus; print(open_bus().client.servers)"
+
+        child = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60)
+
+        assert child.stdout.strip() == "['nats://127.0.0.1:1']"
+
+    def test_given_several_servers_in_the_environment_when_open_bus_then_they_replace_the_config(self, monkeypatch):
+        monkeypatch.setenv("AI_CLI_NATS_SERVERS", "nats://192.0.2.1:4222, nats://192.0.2.2:4222,")
+
+        bus = open_bus({"messaging": {"backend": "nats", "nats_servers": ["nats://192.0.2.10:4222"]}})
+
+        assert bus.client.servers == ["nats://192.0.2.1:4222", "nats://192.0.2.2:4222"]
+
+
+@pytest.mark.usefixtures("configured_servers")
+@pytest.mark.usefixtures("configured_servers")
 class TestOpenBusBackendSelection:
     def test_given_backend_nats_when_open_bus_then_returns_nats_bus_with_configured_servers(self):
         bus = open_bus({"messaging": {"backend": "nats", "nats_servers": ["nats://192.0.2.10:4222"]}})

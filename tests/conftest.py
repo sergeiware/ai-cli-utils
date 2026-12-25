@@ -41,6 +41,7 @@ _STATE_SUBDIRECTORIES = {
     "LOCALAPPDATA": "localappdata",
     "APPDATA": "appdata",
 }
+_UNREACHABLE_NATS_SERVER = "nats://127.0.0.1:1"
 _ISOLATION_ERROR = "Cannot isolate pytest user state. Start pytest with a temporary HOME and XDG_STATE_HOME."
 _CREDENTIAL_NAME = re.compile(
     r"(^|_)(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|DSN|COOKIE|KEY)($|_)"
@@ -128,6 +129,7 @@ def _bootstrap_user_state() -> tuple[Path, tempfile.TemporaryDirectory, Path]:
         root = Path(temporary.name).resolve()
         # Replace startup paths even when pytest was launched with the real account home.
         os.environ.update(_state_environment(root))
+        os.environ["AI_CLI_NATS_SERVERS"] = _UNREACHABLE_NATS_SERVER
         for key in ("HOMEDRIVE", "HOMEPATH", "AI_CLI_CANONICAL_WORKTREE_REGISTRY"):
             os.environ.pop(key, None)
         _scrub_credential_environment()
@@ -3020,6 +3022,9 @@ def _no_real_nats_connections(request, monkeypatch):
     that legitimately drive ``connect()`` with their own ``nats.connect`` mock (retry
     behaviour, JetStream handle setup); those tests patch this same name inside their own
     ``with`` block, which nests inside this fixture and therefore still wins.
+
+    A child process does not inherit this patch. The session environment names an unreachable
+    server in ``AI_CLI_NATS_SERVERS`` for those.
 
     Tests that genuinely want a live server opt out with the ``real_nats`` marker.
     """
