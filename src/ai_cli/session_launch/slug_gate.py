@@ -29,7 +29,7 @@ APPROVAL_LOG = "slug-approvals.jsonl"
 _AGENT_PROCESSES = frozenset({"claude", "codex", "agy", "pi"})
 _AGENT_PACKAGES = {"claude-code": "claude"}
 _INTERPRETER = re.compile(r"(?:node|bun|deno|cmd|powershell|pwsh|(?:ba|z|da|fi)?sh|python[\d.]*)$")
-_OPTION = re.compile(r"-|/[a-z]$", re.IGNORECASE)
+_OPTION = re.compile(r"-|/[a-z]$|(?:run|exec|x)$", re.IGNORECASE)
 _SCRIPT_SUFFIX = re.compile(r"\.(?:exe|cmd|bat|ps1|[cm]?js)$")
 _PATH_BREAK = re.compile(r"[\\/]")
 _APPROVAL_TIMEOUT_SECONDS = 60
@@ -63,7 +63,8 @@ def _script_candidates(arguments: list[str]) -> list[str]:
         if _OPTION.match(word):
             after_option = True
             continue
-        candidates.append(word)
+        if not candidates or _PATH_BREAK.search(word) or _SCRIPT_SUFFIX.search(word.lower()):
+            candidates.append(word)
         if not after_option:
             break
         after_option = False
@@ -304,8 +305,10 @@ def require_rename_approval(
     from .. import migrate_names
 
     before, after = migrate_names.split_title(old, stem), migrate_names.split_title(new, stem)
-    label = after.label if after else None
-    if not label or (before and before.label == label) or label == _firstmate.setting("session_name").casefold():
+    if after is None or not after.label:
+        return
+    label = after.label
+    if (before and before.label == label) or label == _firstmate.setting("session_name").casefold():
         return
     agent = launching_agent()
     if agent is None:
