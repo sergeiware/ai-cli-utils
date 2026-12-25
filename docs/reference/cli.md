@@ -2547,6 +2547,7 @@ Machine-to-machine actions the session scripts, hooks and remote launches run. T
 | `ai internal get-version` | Print the installed ai-cli-utils version |
 | `ai internal name-codex-session <tmux_session> <ai_name> [-p\|--prompt-file FILE] \| -f\|--fifo FIFO <ai_name>` | Name a new Codex session, reporting into the launch log |
 | `ai internal notify <session_id> <message>` | Send a desktop notification for a session |
+| `ai internal announce-sessions` | Run the session start command for every agent already running |
 | `ai internal open-vscode-remote <authority> <absolute_path> [line]` | Open a file on a remote host in VS Code |
 | `ai internal prepare-project-env <directory> [<tmux_session>]` | Approve and load the project's direnv environment before a session starts |
 | `ai internal progress <tag> <operation> <terminal\|plain> <attempt> <started> <reason>` | Print one progress line for a step a session script is retrying |
