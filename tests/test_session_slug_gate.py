@@ -306,6 +306,7 @@ Path(answer + ".part").rename(answer)
 """
 
 
+@pytest.mark.real_tmux
 @pytest.mark.parametrize(
     ("attached", "nested", "caller"),
     [(False, False, "a tmux pane nobody is attached to"), (True, False, None), (False, True, None)],
@@ -334,14 +335,29 @@ def test_given_a_tmux_pane_when_nobody_is_attached_to_it_then_it_does_not_count_
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a pane is matched by its POSIX terminal name")
-def test_given_tmux_cannot_answer_when_launching_from_a_pane_then_the_caller_is_not_taken_for_a_person(monkeypatch):
+@pytest.mark.parametrize(
+    ("answer", "caller"),
+    [
+        ("no server running on /tmp/tmux-1000/default", None),
+        ("error connecting to /tmp/tmux-1000/default (No such file or directory)", None),
+        ("protocol version mismatch", "a tmux pane whose viewers cannot be read"),
+    ],
+    ids=["server-gone", "socket-gone", "other-error"],
+)
+def test_given_tmux_lists_no_panes_when_launching_then_only_a_server_that_is_gone_counts_as_no_pane(
+    monkeypatch, answer, caller
+):
+    def failed(argv, **_options):
+        raise subprocess.CalledProcessError(1, argv, stderr=answer)
+
     main, terminal = os.openpty()
     try:
         with os.fdopen(terminal) as stdin:
             monkeypatch.setattr(sys, "stdin", stdin)
             monkeypatch.setattr(slug_gate, "parent_agent", lambda: None)
-            monkeypatch.setenv("TMUX", "/nonexistent/socket,1,0")
-            assert "cannot be read" in read_launching_agent()
+            monkeypatch.setattr(slug_gate.subprocess, "run", failed)
+            monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1,0")
+            assert read_launching_agent() == caller
     finally:
         os.close(main)
 

@@ -34,6 +34,7 @@ _INTERPRETER = re.compile(r"(?:node|bun|deno|cmd|powershell|pwsh|(?:ba|z|da|fi)?
 _OPTION = re.compile(r"-|/[a-z]$|(?:run|exec|x)$", re.IGNORECASE)
 _SCRIPT_SUFFIX = re.compile(r"\.(?:exe|cmd|bat|ps1|[cm]?js)$")
 _PATH_BREAK = re.compile(r"[\\/]")
+_NO_TMUX_SERVER = re.compile(r"no server running|error connecting to .*\((?:No such file|Connection refused)")
 _APPROVAL_TIMEOUT_SECONDS = 60
 _TMUX_TIMEOUT_SECONDS = 10
 
@@ -109,6 +110,8 @@ def _unwatched_pane() -> str | None:
             timeout=_TMUX_TIMEOUT_SECONDS,
             check=True,
         )
+    except subprocess.CalledProcessError as exc:
+        return None if _NO_TMUX_SERVER.search(exc.stderr or "") else "a tmux pane whose viewers cannot be read"
     except (OSError, ValueError, subprocess.SubprocessError):
         return "a tmux pane whose viewers cannot be read"
     viewers = {count for count, _, tty in (row.partition(" ") for row in listed.stdout.splitlines()) if tty == terminal}
