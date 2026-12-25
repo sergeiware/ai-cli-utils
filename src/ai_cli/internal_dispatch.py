@@ -346,6 +346,12 @@ def _dispatch_internal(argv: list[str]) -> None:
         from . import codex_publisher as _codex_publisher
 
         sys.exit(_codex_publisher.main(argv[1:]))
+    elif action == "announce-sessions":
+        from . import session_run_state as _run_state
+
+        for name in _run_state.announce_running():
+            _out.emit(Tag.INTERNAL, "session", f"announced {name}")
+        sys.exit(0)
     elif action == "record-agent-identity":
         if len(argv) not in (3, 4) or not argv[2].isdigit():
             _out.emit(
