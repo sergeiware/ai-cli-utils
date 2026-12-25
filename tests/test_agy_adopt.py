@@ -10,6 +10,7 @@ from test_agy_session import CONV_1, CONV_2, _seed_agy_home
 
 from ai_cli import agy_adopt, agy_session, config, name_registry, session, session_registry, session_script, tmux_binary
 from ai_cli.name_sqlite import SqliteRegistry
+from ai_cli.session_launch import slug_gate
 
 TITLE = "myrepo-tst-ada"
 TARGET = f"g-r-{TITLE}"
@@ -100,6 +101,30 @@ def test_given_unregistered_slot_when_previewed_then_no_store_registry_or_worktr
     assert not adoption.record.parent.exists()
     assert not adoption.destination.exists()
     assert _files(adoption.store) == original
+
+
+@pytest.mark.parametrize(
+    ("caller", "existing", "refused"),
+    [("claude", False, True), ("claude", True, False), (None, False, False)],
+    ids=["ai-session", "existing-slot", "person"],
+)
+def test_given_a_slug_in_a_new_slot_when_an_ai_session_adopts_then_only_that_is_refused(
+    adoption, monkeypatch, caller, existing, refused
+):
+    title = "myrepo-tst-docs-ada"
+    slot = adoption.repo / ".worktrees" / title
+    monkeypatch.setattr(slug_gate, "launching_agent", lambda: caller)
+    monkeypatch.setattr(config, "resolve_project_prefix", lambda *_, **__: "myrepo")
+    if existing:
+        slot.mkdir(parents=True)
+        monkeypatch.setattr(session, "registered_worktrees", lambda _: [slot])
+
+    args = [title if word == TITLE else word for word in adoption.args]
+    code, out, err = run_cli([*args, "-u", CONV_1, "-n"])
+
+    assert (code != 0) == refused, out + err
+    assert ("Nothing was adopted" in err) == refused
+    assert ("ai adopt-session myrepo-tst-ada" in err) == refused
 
 
 @pytest.mark.parametrize("reported_by", ["process", "tmux"])
