@@ -489,6 +489,9 @@ def confirm_from_environment(args: list[str]) -> int:
     from .session_register import register
 
     register("codex")
+    from .session_run_state import announce_session_id
+
+    announce_session_id(os.environ.get("AI_SESSION_NAME", ""), "codex", event["session_id"])
     return 0
 
 
