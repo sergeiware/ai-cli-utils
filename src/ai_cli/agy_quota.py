@@ -19,6 +19,7 @@ import json
 import math
 import os
 import re
+import signal
 import sys
 import tempfile
 import threading
@@ -338,16 +339,46 @@ def parse_statusline_payload(payload: dict[str, Any], *, now: datetime | None = 
     }
 
 
+_ABANDONED_TEMP_SECONDS = 60
+
+
+@contextlib.contextmanager
+def _held_stop_signals():
+    """Hold SIGTERM and SIGINT until the block ends, where the platform can."""
+    if sys.platform == "win32":
+        yield
+        return
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+def _remove_abandoned_temps(path: Path) -> None:
+    """Remove temp files of ``path`` whose writer was killed before it could."""
+    cutoff = time.time() - _ABANDONED_TEMP_SECONDS
+    prefix = f".{path.name}."
+    with contextlib.suppress(OSError):
+        for leftover in path.parent.iterdir():
+            if leftover.name.startswith(prefix):
+                with contextlib.suppress(OSError):
+                    if leftover.stat().st_mtime < cutoff:
+                        leftover.unlink()
+
+
 def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, sort_keys=True)
-            fh.write("\n")
-        replace_file(Path(tmp_name), path)
-    finally:
-        Path(tmp_name).unlink(missing_ok=True)
+    _remove_abandoned_temps(path)
+    with _held_stop_signals():
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, sort_keys=True)
+                fh.write("\n")
+            replace_file(Path(tmp_name), path)
+        finally:
+            Path(tmp_name).unlink(missing_ok=True)
 
 
 def _read_raw_state(path: Path) -> dict[str, Any] | None:

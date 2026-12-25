@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -913,3 +914,49 @@ def test_given_all_canonical_segments_when_rendered_then_every_segment_id_is_han
     assert "agyWk ↻" in reset_only
     assert "cxWk ↻" in reset_only
     assert "ccWk ↻" in reset_only
+
+
+def test_given_a_temp_file_left_by_a_dead_writer_when_recording_then_it_is_removed(tmp_path: Path):
+    state = tmp_path / "agy-quota.json"
+    old = tmp_path / ".agy-quota.json.dead"
+    fresh = tmp_path / ".agy-quota.json.live"
+    other = tmp_path / ".other.json.dead"
+    for leftover in (old, fresh, other):
+        leftover.touch()
+    for leftover in (old, other):
+        os.utime(leftover, (1, 1))
+
+    agy_quota.record_agy_statusline_payload(_sample_agy_payload(), state_path=state)
+
+    assert state.exists()
+    assert not old.exists()
+    assert fresh.exists()
+    assert other.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signal masking")
+def test_given_sigterm_during_a_write_then_the_state_lands_and_no_temp_is_left(tmp_path: Path):
+    state = tmp_path / "agy-quota.json"
+    script = (
+        "import json, os, signal, sys\n"
+        "from pathlib import Path\n"
+        "from ai_cli import agy_quota\n"
+        "real = json.dump\n"
+        "def dump(*args, **kwargs):\n"
+        "    os.kill(os.getpid(), signal.SIGTERM)\n"
+        "    real(*args, **kwargs)\n"
+        "json.dump = dump\n"
+        "agy_quota.record_agy_statusline_payload(\n"
+        "    json.loads(sys.argv[2]), state_path=Path(sys.argv[1]))\n"
+    )
+
+    done = subprocess.run(
+        [sys.executable, "-c", script, str(state), json.dumps(_sample_agy_payload())],
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert done.returncode == -signal.SIGTERM, done.stderr
+    assert json.loads(state.read_text(encoding="utf-8"))["buckets"]
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
