@@ -309,6 +309,7 @@ Path(answer + ".part").rename(answer)
 """
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a pane is matched by its POSIX terminal name")
 @pytest.mark.real_tmux
 @pytest.mark.parametrize(
     ("attached", "nested", "caller"),

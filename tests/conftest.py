@@ -654,6 +654,9 @@ def interactive_terminal(monkeypatch):
         def isatty(self) -> bool:
             return True
 
+        def fileno(self) -> int:
+            raise OSError("this terminal has no descriptor")
+
         def __getattr__(self, name):
             return getattr(sys.__stdin__, name)
 
