@@ -668,7 +668,13 @@ class FleetRegistry(Registry):
     ) -> subprocess.CompletedProcess[bytes]:
         command = ["git", "-C", str(self.repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args]
         try:
-            result = bounded_run.run(command, input=input, timeout=timeout, env=self._env(env))
+            result = bounded_run.run(
+                command,
+                input=input,
+                timeout=timeout,
+                env=self._env(env),
+                outlive_caller=args[0] in ("fetch", "push"),
+            )
         except subprocess.TimeoutExpired as exc:
             self._clear_own_lock()
             raise RegistryUnreachableError(
