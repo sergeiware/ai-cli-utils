@@ -2142,6 +2142,7 @@ def get_engine_script(
     # Every agent sees its canonical session name, and a Codex session also gets the
     # task-list id per-session tools read, so it resolves as a Claude Code session does.
     export AI_SESSION_NAME="$ai_name"
+    export AGENT_WAKE_SESSION="$ai_name"
     if [[ "$engine" == "cx" ]]; then export CLAUDE_CODE_TASK_LIST_ID="$ai_name"; fi
     # END RUN STATE
 
