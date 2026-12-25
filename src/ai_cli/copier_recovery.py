@@ -101,14 +101,34 @@ def _anchor_failed_update(wt_dir: Path, repo_name: str, source: str) -> tuple[st
     return ref, template_commit
 
 
+def _origin_is_private(root: Path) -> bool:
+    """Whether GitHub says ``root``'s own repository is private; no answer counts as no."""
+    try:
+        origin = _git(root, "remote", "get-url", "origin")
+        result = subprocess.run(
+            ["gh", "repo", "view", origin, "--json", "isPrivate", "--jq", ".isPrivate"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == "true"
+
+
 def _push_backup_anchor(root: Path, ref: str) -> str:
-    """Copy a verified local backup ref to origin, without bypassing hooks.
+    """Copy a verified local backup ref to a private origin, without bypassing hooks.
+
+    A failed update can hold work nobody has reviewed, so a public origin never gets it.
 
     Best effort: the fleet pre-push gate runs on every ref, so a project whose
     gate refused the update usually refuses the anchor too. The local ref is
     the durable copy; the returned line says where the anchor lives.
     """
     local = _git(root, "rev-parse", "--verify", ref)
+    if not _origin_is_private(root):
+        return "Backup anchor location: local only (origin is not confirmed private)"
     try:
         _git(root, "push", "origin", f"{ref}:{ref}")
         remote = _git(root, "ls-remote", "--refs", "origin", ref).split()
