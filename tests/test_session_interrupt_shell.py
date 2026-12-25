@@ -491,8 +491,8 @@ def pane_session(request, tmp_path, monkeypatch):
 
 @pytest.fixture
 def short_dir():
-    """A short private directory: a Unix socket path is capped near 107 bytes, which pytest's basetemp can exceed."""
-    path = Path(tempfile.mkdtemp(prefix="iot-"))
+    """A short private directory: a Unix socket path is capped near 104 bytes, which the temp dir can exceed."""
+    path = Path(tempfile.mkdtemp(prefix="iot-", dir="/tmp" if os.name == "posix" else None))
     try:
         yield path
     finally:
