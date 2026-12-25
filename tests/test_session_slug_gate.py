@@ -2,17 +2,20 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import psutil
 import pytest
 from conftest import run_cli
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
+from test_session_reload_loop import tmux_socket as tmux_socket
 
-from ai_cli import config, launch_reporter, name_registry, session_naming
-from ai_cli.session_launch import allocation, launch, slug_gate
+from ai_cli import config, launch_reporter, name_registry, output, session_naming
+from ai_cli.session_launch import allocation, launch, reuse_gate, slug_gate
 from ai_cli.session_launch.identity import _NamingRequest
 
 pytestmark = pytest.mark.usefixtures("refuse_the_hosts_naming_registry", "host_alias")
@@ -200,6 +203,13 @@ class _Parent:
         ([_Parent("pwsh", "pwsh", "-ExecutionPolicy", "Bypass", "-File", "C:\\tools\\codex.ps1")], True, "codex"),
         ([_Parent("bash", "bash", "-c", "cd ~/projects/claude-code/ && ai c docs-review")], True, None),
         ([_Parent("zsh", "-zsh"), _Parent("login", None), _Parent("launchd", None)], True, None),
+        (
+            [_Parent("node", "node", "/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js")],
+            True,
+            "pi",
+        ),
+        ([_Parent("2.1.300", "/home/me/.local/share/claude/versions/2.1.300", "--resume")], True, "claude"),
+        ([_Parent("2.1.300", "/home/me/tools/versions/2.1.300")], True, None),
     ],
     ids=[
         "claude",
@@ -218,6 +228,9 @@ class _Parent:
         "powershell-file",
         "shell-text",
         "hidden-root-process",
+        "pi-package",
+        "claude-version-file",
+        "other-version-file",
     ],
 )
 def test_given_the_processes_above_a_launch_when_read_then_an_ai_client_or_a_missing_terminal_is_named(
@@ -226,7 +239,7 @@ def test_given_the_processes_above_a_launch_when_read_then_an_ai_client_or_a_mis
     monkeypatch.setattr(slug_gate.psutil, "Process", lambda: type("P", (), {"parents": lambda _self: parents})())
     stdin = type("In", (), {"isatty": lambda _self: terminal, "fileno": lambda _self: 0})()
     monkeypatch.setattr(slug_gate.sys, "stdin", stdin)
-    monkeypatch.setattr(slug_gate, "_is_console", lambda _descriptor: True)
+    monkeypatch.setattr(output, "_is_console", lambda _stream: True)
 
     assert read_launching_agent() == caller
 
@@ -272,10 +285,65 @@ def test_given_a_rename_that_adds_no_slug_or_a_person_when_renaming_then_it_cont
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows calls its null device a terminal")
-def test_given_the_windows_null_device_when_asked_for_a_console_then_it_is_none():
+def test_given_the_windows_null_device_when_asked_for_a_terminal_then_it_is_none(monkeypatch):
     with Path(os.devnull).open() as null:
+        monkeypatch.setattr(sys, "stdin", null)
         assert null.isatty()
-        assert not slug_gate._is_console(null.fileno())
+        assert not output.stdin_is_tty()
+
+
+PROBE = """
+import pty, sys, time
+from pathlib import Path
+ready, answer, *nested = sys.argv[1:]
+if nested:
+    sys.exit(pty.spawn([sys.executable, __file__, ready, answer]))
+while not Path(ready).exists():
+    time.sleep(0.05)
+from ai_cli.session_launch import slug_gate
+Path(answer + ".part").write_text(repr(slug_gate.launching_agent()))
+Path(answer + ".part").rename(answer)
+"""
+
+
+@pytest.mark.parametrize(
+    ("attached", "nested", "caller"),
+    [(False, False, "a tmux pane nobody is attached to"), (True, False, None), (False, True, None)],
+    ids=["detached", "attached", "terminal-inside-another-program"],
+)
+def test_given_a_tmux_pane_when_nobody_is_attached_to_it_then_it_does_not_count_as_a_person(
+    tmux_socket, tmp_path, attached, nested, caller
+):
+    probe, ready, answer = tmp_path / "probe.py", tmp_path / "ready", tmp_path / "answer"
+    probe.write_text(PROBE, encoding="utf-8")
+    tmux = ["tmux", "-f", os.devnull, "-S", tmux_socket]
+    pane = [sys.executable, str(probe), str(ready), str(answer), *(["nested"] if nested else [])]
+    subprocess.run([*tmux, "new-session", "-d", "-s", "work", shlex.join(pane)], check=True)
+    if attached:
+        client = shlex.join(["env", "-u", "TMUX", *tmux, "attach-session", "-t", "=work"])
+        subprocess.run([*tmux, "new-session", "-d", "-s", "viewer", client], check=True)
+    deadline = time.monotonic() + 30
+    clients = [*tmux, "list-clients", "-t", "=work"]
+    while attached and not subprocess.check_output(clients) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    ready.touch()
+    while not answer.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+    assert answer.read_text() == repr(caller)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a pane is matched by its POSIX terminal name")
+def test_given_tmux_cannot_answer_when_launching_from_a_pane_then_the_caller_is_not_taken_for_a_person(monkeypatch):
+    main, terminal = os.openpty()
+    try:
+        with os.fdopen(terminal) as stdin:
+            monkeypatch.setattr(sys, "stdin", stdin)
+            monkeypatch.setattr(slug_gate, "parent_agent", lambda: None)
+            monkeypatch.setenv("TMUX", "/nonexistent/socket,1,0")
+            assert "cannot be read" in read_launching_agent()
+    finally:
+        os.close(main)
 
 
 @pytest.fixture
@@ -335,6 +403,14 @@ def test_given_no_person_when_a_retitle_adds_a_slug_then_it_refuses(repo):
     assert "Nothing was renamed" in output
 
 
+def test_given_an_unchecked_approval_when_a_retitle_names_it_then_the_refusal_says_why(repo):
+    title = "myp-tst-docs-1"
+    code, output = _ai(repo, "adopt-session", "myp-tst-1", "-c", "retitle", "-T", title, "-l", "TASK-1", "-n")
+
+    assert code == 1, output
+    assert "--slug-approval cannot be checked" in output
+
+
 def test_given_no_person_when_the_command_renames_to_a_slug_then_it_refuses(repo):
     code, output = _ai(repo, "migrate-session", "myp-tst-1", "myp-tst-docs-1")
 
@@ -387,4 +463,30 @@ def test_given_the_remote_side_of_a_launch_when_an_ai_client_is_above_it_then_on
     code, _out, _err = run_cli(["ai", "c", "docs-review", "--is-remote", "-d"])
 
     assert asked == (["docs-review"] if agent else [])
+    assert (code == 9) == bool(agent)
+
+
+@pytest.mark.parametrize("recovery", [["--start-fresh"], ["-J", "11111111-1111-4111-8111-111111111111"]])
+def test_given_an_antigravity_recovery_when_launched_then_its_name_is_still_checked_for_a_slug(monkeypatch, recovery):
+    asked = []
+    monkeypatch.setattr(launch, "_check_engine_prerequisites", lambda **_given: "")
+    monkeypatch.setattr(slug_gate, "require_approval", lambda **given: asked.append(given["name"]) or sys.exit(9))
+    monkeypatch.setattr(launch, "_enter_launch_directory", lambda **_given: sys.exit(0))
+
+    code, _out, err = run_cli(["ai", "g", "docs-review", *recovery, "-d"])
+
+    assert (code, asked) == (9, ["docs-review"]), err
+
+
+@pytest.mark.parametrize("agent", ["claude", None])
+def test_given_the_remote_side_of_a_launch_when_an_ai_client_is_above_it_then_reuse_is_checked_too(monkeypatch, agent):
+    asked = []
+    monkeypatch.setattr(slug_gate, "parent_agent", lambda: agent)
+    monkeypatch.setattr(slug_gate, "require_approval", lambda **_given: None)
+    monkeypatch.setattr(reuse_gate, "require_reuse", lambda **given: asked.append(given["name"]) or sys.exit(9))
+    monkeypatch.setattr(launch, "_enter_launch_directory", lambda **_given: sys.exit(0))
+
+    code, _out, err = run_cli(["ai", "c", "-N", "zoe", "--is-remote", "-d"])
+
+    assert asked == (["zoe"] if agent else []), err
     assert (code == 9) == bool(agent)

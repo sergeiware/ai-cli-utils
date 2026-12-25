@@ -236,6 +236,7 @@ Arguments:
 | `-M` | `--tmux-session` | `TEXT` | Discover the Antigravity conversation from a tmux session |
 | `-R` | `--paired-host` |  | Adopt on the paired host for a g-r- tmux slot |
 | `-S` | `--stopped` |  | Confirm Antigravity has stopped when liveness cannot be checked |
+| `-l` | `--slug-approval` | `TASK` | As in `ai c`: the task that approves a slug in the title  [default: ""] |
 | `-h` | `--help` |  | Show this message and exit. |
 
 ## ai attach

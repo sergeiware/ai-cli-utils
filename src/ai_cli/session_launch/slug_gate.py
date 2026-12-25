@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -16,8 +17,9 @@ import psutil
 
 from .. import config as _config
 from .. import firstmate as _firstmate
+from .. import output as _out
 from .. import session as _session
-from .. import session_naming
+from .. import session_naming, tmux_binary
 from ..launch_reporter import LaunchReporter
 
 if TYPE_CHECKING:
@@ -27,12 +29,13 @@ APPROVAL_OPT = "--slug-approval"
 APPROVAL_LOG = "slug-approvals.jsonl"
 
 _AGENT_PROCESSES = frozenset({"claude", "codex", "agy", "pi"})
-_AGENT_PACKAGES = {"claude-code": "claude"}
+_AGENT_PACKAGES = {"claude-code": "claude", "pi-coding-agent": "pi"}
 _INTERPRETER = re.compile(r"(?:node|bun|deno|cmd|powershell|pwsh|(?:ba|z|da|fi)?sh|python[\d.]*)$")
 _OPTION = re.compile(r"-|/[a-z]$|(?:run|exec|x)$", re.IGNORECASE)
 _SCRIPT_SUFFIX = re.compile(r"\.(?:exe|cmd|bat|ps1|[cm]?js)$")
 _PATH_BREAK = re.compile(r"[\\/]")
 _APPROVAL_TIMEOUT_SECONDS = 60
+_TMUX_TIMEOUT_SECONDS = 10
 
 
 def _process_words(process: psutil.Process) -> set[str]:
@@ -72,7 +75,9 @@ def _script_candidates(arguments: list[str]) -> list[str]:
 
 
 def _program_name(word: str) -> str:
-    return _SCRIPT_SUFFIX.sub("", _PATH_BREAK.split(word)[-1].lower())
+    """The lower-case name a path runs; Claude Code's own binary is named after its version."""
+    *folders, name = _PATH_BREAK.split(word.lower())
+    return "claude" if folders[-2:] == ["claude", "versions"] else _SCRIPT_SUFFIX.sub("", name)
 
 
 def parent_agent() -> str | None:
@@ -87,27 +92,34 @@ def parent_agent() -> str | None:
     return None
 
 
-def _is_console(descriptor: int) -> bool:
-    """Whether a descriptor is a real console: Windows also calls its null device a terminal."""
-    if sys.platform != "win32":
-        return True
-    import ctypes
-    import msvcrt
-    from ctypes import wintypes
+def _unwatched_pane() -> str | None:
+    """Why the tmux pane this runs in shows no person: nobody is attached to it, or tmux cannot say.
 
-    handle = wintypes.HANDLE(msvcrt.get_osfhandle(descriptor))
-    return bool(ctypes.WinDLL("kernel32").GetConsoleMode(handle, ctypes.byref(wintypes.DWORD())))
-
-
-def _has_terminal() -> bool:
-    return sys.stdin is not None and sys.stdin.isatty() and _is_console(sys.stdin.fileno())
+    ``TMUX`` alone does not place a process in a pane, since a program started from one passes it on
+    to terminals of its own; the terminal has to be the pane's.
+    """
+    if sys.platform == "win32" or not os.environ.get("TMUX"):
+        return None
+    try:
+        terminal = os.ttyname(sys.stdin.fileno())
+        listed = subprocess.run(
+            tmux_binary.argv("list-panes", "-a", "-F", "#{session_attached} #{pane_tty}"),
+            capture_output=True,
+            text=True,
+            timeout=_TMUX_TIMEOUT_SECONDS,
+            check=True,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "a tmux pane whose viewers cannot be read"
+    viewers = {count for count, _, tty in (row.partition(" ") for row in listed.stdout.splitlines()) if tty == terminal}
+    return "a tmux pane nobody is attached to" if viewers == {"0"} else None
 
 
 def launching_agent() -> str | None:
-    """What started this launch when no person can be shown to have: an AI client, or a process without a terminal."""
+    """What started this launch when no person can be shown to have: an AI client, or a process no person watches."""
     if agent := parent_agent():
         return agent
-    return None if _has_terminal() else "a process without a terminal"
+    return _unwatched_pane() if _out.stdin_is_tty() else "a process without a terminal"
 
 
 def _is_firstmate_name(clean: str) -> bool:
@@ -317,7 +329,10 @@ def require_approval(
 def require_rename_approval(
     *, old: str, new: str, stem: str, config: dict, approval: str, dry_run: bool, reporter: LaunchReporter
 ) -> None:
-    """Exit 1 when an AI session would rename a session to a title with a slug that nobody approved."""
+    """Exit 1 when an AI session would give a session a title with a slug that nobody approved.
+
+    ``old`` is empty when the session is adopted into a new slot instead of renamed.
+    """
     from .. import migrate_names
 
     before, after = migrate_names.split_title(old, stem), migrate_names.split_title(new, stem)
@@ -330,18 +345,20 @@ def require_rename_approval(
     if agent is None:
         return
     plain = f"{stem}-{after.tail}"
+    if not old:
+        advice = f"Adopt it without the slug, and keep your other options:\n  ai adopt-session {plain}"
+    elif old == plain:
+        advice = f"Keep the name {old}."
+    else:
+        advice = f"Rename it without the slug:\n  {shlex.join(['ai', 'migrate-session', old, plain])}"
     _require(
-        what="Nothing was renamed",
+        what="Nothing was renamed" if old else "Nothing was adopted",
         slug=label,
         agent=agent,
         repo_alias=stem.rsplit("-", 1)[0],
         config=config,
         approval=approval,
         dry_run=dry_run,
-        alternative=[
-            f"Keep the name {old}."
-            if old == plain
-            else f"Rename it without the slug:\n  {shlex.join(['ai', 'migrate-session', old, plain])}",
-        ],
+        alternative=[advice],
         reporter=reporter,
     )
