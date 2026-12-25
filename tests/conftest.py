@@ -41,6 +41,7 @@ _STATE_SUBDIRECTORIES = {
     "LOCALAPPDATA": "localappdata",
     "APPDATA": "appdata",
 }
+_UNREACHABLE_NATS_SERVER = "nats://127.0.0.1:1"
 _ISOLATION_ERROR = "Cannot isolate pytest user state. Start pytest with a temporary HOME and XDG_STATE_HOME."
 _CREDENTIAL_NAME = re.compile(
     r"(^|_)(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|DSN|COOKIE|KEY)($|_)"
@@ -652,6 +653,9 @@ def interactive_terminal(monkeypatch):
     class _Terminal:
         def isatty(self) -> bool:
             return True
+
+        def fileno(self) -> int:
+            raise OSError("this terminal has no descriptor")
 
         def __getattr__(self, name):
             return getattr(sys.__stdin__, name)
@@ -3021,6 +3025,9 @@ def _no_real_nats_connections(request, monkeypatch):
     behaviour, JetStream handle setup); those tests patch this same name inside their own
     ``with`` block, which nests inside this fixture and therefore still wins.
 
+    A child process does not inherit this patch, so ``AI_CLI_NATS_SERVERS`` names an
+    unreachable server for those.
+
     Tests that genuinely want a live server opt out with the ``real_nats`` marker.
     """
     if request.node.get_closest_marker("real_nats"):
@@ -3035,6 +3042,7 @@ def _no_real_nats_connections(request, monkeypatch):
         raise NoServersError("NATS connections are blocked in tests")
 
     monkeypatch.setattr(nats, "connect", _refuse)
+    monkeypatch.setenv("AI_CLI_NATS_SERVERS", _UNREACHABLE_NATS_SERVER)
     yield
 
 
@@ -3264,7 +3272,10 @@ def _isolate_quota_state(tmp_path_factory, monkeypatch):
 @pytest.fixture(autouse=True)
 def _a_person_launches():
     """Launch as a person at a terminal: a test run has none, and may itself run under an AI client."""
-    with patch("ai_cli.session_launch.slug_gate.launching_agent", return_value=None):
+    with (
+        patch("ai_cli.session_launch.slug_gate.launching_agent", return_value=None),
+        patch("ai_cli.session_launch.slug_gate.parent_agent", return_value=None),
+    ):
         yield
 
 

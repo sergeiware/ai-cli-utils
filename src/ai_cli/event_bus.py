@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 BACKENDS = ("auto", "nats", "local")
 DEFAULT_NATS_SERVERS = ["nats://localhost:4222"]
+NATS_SERVERS_ENV = "AI_CLI_NATS_SERVERS"
 
 Callback = Callable[[dict], Awaitable[None]]
 
@@ -477,6 +478,16 @@ def _resolve_backend(backend: object) -> str:
     return backend
 
 
+def _nats_servers(section: dict) -> list[str]:
+    """Return the servers named by ``AI_CLI_NATS_SERVERS`` (comma-separated), else by the config.
+
+    The environment wins because a process started by another one inherits it, whatever
+    config file that process then reads or creates.
+    """
+    override = [server.strip() for server in os.environ.get(NATS_SERVERS_ENV, "").split(",") if server.strip()]
+    return override or section.get("nats_servers", DEFAULT_NATS_SERVERS)
+
+
 def open_bus(config: dict | None = None) -> EventBus:
     """Return the bus ``[messaging] backend`` names, reading the config file now when none is given."""
     from .config import get_xdg_state_home, load_config, read_local_bus_config, read_messaging_config
@@ -485,4 +496,4 @@ def open_bus(config: dict | None = None) -> EventBus:
     section = read_messaging_config(config)
     if _resolve_backend(section["backend"]) == "local":
         return LocalBus(get_xdg_state_home() / "bus" / "events.db", **read_local_bus_config(config))
-    return NatsBus(servers=section.get("nats_servers", DEFAULT_NATS_SERVERS))
+    return NatsBus(servers=_nats_servers(section))

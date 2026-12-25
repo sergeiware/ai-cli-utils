@@ -2880,7 +2880,7 @@ def _do_session_launch(
     )
 
     came_over_ssh = is_remote and not _slug_gate.parent_agent()
-    if not (resume or probe or agy_recovery or came_over_ssh or replay_recipe is not None):
+    if not (resume or probe or came_over_ssh or replay_recipe is not None):
         gate = {
             "engine": engine,
             "project_prefix": project_prefix,
@@ -2892,7 +2892,7 @@ def _do_session_launch(
         }
         repo_alias = (project if remote and project else project_prefix).lower()
         _slug_gate.require_approval(name=name, naming=naming, repo_alias=repo_alias, approval=slug_approval, **gate)
-        if not (is_remote or take_over):
+        if not (agy_recovery or take_over):
             _reuse_gate.require_reuse(
                 name=(naming and naming.custom) or name,
                 project=project or ("" if remote else _config.get_current_project_name()),

@@ -1976,6 +1976,9 @@ def cmd_migrate_transcript(dest, title, session_id, source, keep_source, preserv
 @click.option("-M", "--tmux-session", help="Discover the Antigravity conversation from a tmux session")
 @click.option("-R", "--paired-host", is_flag=True, help="Adopt on the paired host for a g-r- tmux slot")
 @click.option("-S", "--stopped", is_flag=True, help="Confirm Antigravity has stopped when liveness cannot be checked")
+@click.option(
+    "-l", "--slug-approval", default="", metavar="TASK", help="As in `ai c`: the task that approves a slug in the title"
+)
 def cmd_adopt_session(
     name,
     source,
@@ -1995,6 +1998,7 @@ def cmd_adopt_session(
     tmux_session,
     paired_host,
     stopped,
+    slug_approval,
 ):
     """Adopt a session's transcript, tasks, memory and worktree in one pass.
 
@@ -2024,7 +2028,7 @@ def cmd_adopt_session(
         if task_namespace:
             raise click.UsageError("Claude Code task namespace and retitle options require -e claude")
         _session_migrate_cli._adopt_agy(
-            name, repo, source, conversation, pid, tmux_session, paired_host, stopped, dry_run, yes
+            name, repo, source, conversation, pid, tmux_session, paired_host, stopped, dry_run, yes, slug_approval
         )
         return
     named_claude = engine == "claude" and repo is not None and human_name and not any(legacy_claude_options)
@@ -2097,7 +2101,7 @@ def cmd_adopt_session(
         sys.exit(1)
 
     if new_title:
-        _session_migrate_cli._require_slug_approval(repo_root, name, new_title, "", dry_run=dry_run)
+        _session_migrate_cli._require_slug_approval(repo_root, name, new_title, slug_approval, dry_run=dry_run)
     if transcript is not None:
         transcript = transcript.resolve()
         # Adoption finds a transcript by title, so make sure that lookup picks this file:
