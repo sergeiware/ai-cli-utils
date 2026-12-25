@@ -696,7 +696,7 @@ def _check_engine_prerequisites(
         )
         if pi_warning:
             reporter.warning("mode", pi_warning)
-    if engine == "cx" and not shutil.which("codex"):
+    if engine == "cx" and not _terminal.ensure_codex_on_path():
         reporter.error("request", "codex executable not found on PATH. Install Codex, then retry.")
         sys.exit(1)
     if engine == "g":
