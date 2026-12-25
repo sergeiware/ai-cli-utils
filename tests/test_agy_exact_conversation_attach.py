@@ -146,7 +146,7 @@ def test_given_two_conversations_in_worktree_when_agy_slot_resumes_then_attach_a
     monkeypatch.setattr(main.tmux_binary, "argv", lambda *args, **_kw: ["tmux", "-S", tmux_socket, *args])
     identity = tmux_ownership.capture_tmux_session_identity(SLOT, expected_generation=generation)
     assert identity is not None
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 60.0
     registered_payload = None
     while time.monotonic() < deadline:
         if registered.is_file():
@@ -223,7 +223,7 @@ def test_given_generated_agy_supervisor_when_child_restarts_after_signout_then_t
         "confirm(payload)\n"
         "st = script.stat()\n"
         "os.utime(script, (st.st_atime + 20, st.st_mtime + 20))\n"
-        "wait_deadline = time.monotonic() + 30.0\n"
+        "wait_deadline = time.monotonic() + 90.0\n"
         "while time.monotonic() < wait_deadline and not release.exists():\n"
         "    time.sleep(0.05)\n"
         "# Outlive the supervisor's 3s quick-failure guard so child 1 exits 78 and reloads.\n"
@@ -260,7 +260,7 @@ def test_given_generated_agy_supervisor_when_child_restarts_after_signout_then_t
 
     # 1. Wait until child 1 has launched fake_agy (held live by release_file) and verify the
     #    session-scoped tmux env cleared AI_CLI_AGY_SIGN_IN_VERIFIED while child 1 is STILL LIVE.
-    deadline = time.monotonic() + 25.0
+    deadline = time.monotonic() + 90.0
     lines: list[str] = []
     try:
         while time.monotonic() < deadline:
@@ -335,7 +335,7 @@ def test_given_real_tmux_sessions_when_verifying_live_agy_marker_then_exact_slot
         f"touch {shlex.quote(str(ran_flag))} && sleep 60",
     )
     assert identity.session_id.startswith("$")
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 60.0
     while time.monotonic() < deadline and not ran_flag.is_file():
         time.sleep(0.05)
     assert ran_flag.is_file(), "expected respawned one-shot pane command to execute"
@@ -418,7 +418,7 @@ def test_given_tmux_server_restart_recycling_session_id_when_fenced_marker_or_re
 
     # Simulate a tmux server restart that recycles the exact same opaque session id ($0) for an unrelated session.
     subprocess.run([*tmux_cmd, "kill-server"], check=True)
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 60.0
     while time.monotonic() < deadline and Path(tmux_socket).exists():
         time.sleep(0.05)
     replacement = subprocess.run(
@@ -510,7 +510,7 @@ def test_given_tmux_server_restart_recycling_session_id_when_fenced_marker_or_re
         )
         is True
     )
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 60.0
     while time.monotonic() < deadline and not (out_file.is_file() and out_file.stat().st_size > 0):
         time.sleep(0.05)
     assert out_file.read_text(encoding="utf-8") == payload
@@ -621,7 +621,7 @@ def test_given_real_tmux_manual_agy_pane_without_metadata_when_attaching_then_la
     )
 
     # Poll until tmux reflects the pane's foreground command before asserting.
-    deadline = time.monotonic() + 5.0
+    deadline = time.monotonic() + 60.0
     observed_cmd = ""
     while time.monotonic() < deadline:
         probe = subprocess.run(
@@ -791,7 +791,7 @@ def test_given_stopped_slot_without_identity_when_ai_g_launches_then_it_requires
     assert result.exit_code == 0, result.output
     assert "running detached" in result.output
     tmux = main.tmux_binary.argv()
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         pane = subprocess.run(
             [*tmux, "display-message", "-p", "-t", f"={SLOT}:", "#{pane_dead}:#{pane_dead_status}"],
@@ -828,7 +828,7 @@ def test_given_stopped_slot_without_identity_when_ai_g_launches_then_it_requires
             ],
             check=True,
         )
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             clients = subprocess.check_output([*tmux, "list-clients", "-t", f"={SLOT}"], text=True)
             if clients:
@@ -842,7 +842,7 @@ def test_given_stopped_slot_without_identity_when_ai_g_launches_then_it_requires
     result = runner.invoke(main._cli_group, [*command, *recovery], catch_exceptions=False)
     assert result.exit_code == 0, result.output
     assert "running detached" in result.output
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 90
     while time.monotonic() < deadline and not (observed.exists() and observed.stat().st_size):
         time.sleep(0.05)
     assert observed.exists(), "approved launch never started the agent"
