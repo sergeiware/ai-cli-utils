@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import random
 import string
+from dataclasses import replace
 
 import pytest
 
@@ -66,7 +67,7 @@ def _oracle_run(request: sn.PickRequest) -> tuple[set[str], set[str]]:
             and name not in request.held
             and name not in request.denylist
             and name not in request.reserved_words
-            and not any(_distance(name, held) == 1 for held in request.held)
+            and not (request.max_edit_distance and any(_distance(name, held) == 1 for held in request.held))
             and not prefix_pair
         ):
             free.add(name)
@@ -106,8 +107,15 @@ def test_given_random_lists_and_held_sets_when_picked_then_no_shorter_free_candi
         _run, free = _oracle_run(request)
         if not free:
             exhausted += 1
-            with pytest.raises(sn.NamePoolExhaustedError):
-                sn.pick_name(request, random.Random(seed))
+            relaxed = _oracle_run(replace(request, max_edit_distance=0, held_titles=frozenset()))[1]
+            if not relaxed:
+                with pytest.raises(sn.NamePoolExhaustedError):
+                    sn.pick_name(request, random.Random(seed))
+                continue
+            farthest = max(min((_distance(n, h) for h in request.held), default=0) for n in relaxed)
+            name = sn.pick_name(request, random.Random(seed)).name
+            assert name in relaxed, seed
+            assert min((_distance(name, h) for h in request.held), default=0) == farthest, seed
             continue
         pick = sn.pick_name(request, random.Random(seed))
 
@@ -243,6 +251,8 @@ def test_given_a_prefix_title_under_another_stem_when_picked_then_the_name_stays
 def test_given_every_name_filtered_out_when_picked_then_the_refusal_names_each_exhausted_filter():
     request = _request({"ada", "ida", "toolong", "obo"}, held={"ada"}, reserved_words=frozenset({"obo"}))
 
+    assert sn.pick_name(request, random.Random(0)).name == "ida"
+    request = replace(request, relax_when_crowded=False)
     with pytest.raises(sn.NamePoolExhaustedError) as caught:
         sn.pick_name(request, random.Random(0))
 
