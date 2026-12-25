@@ -73,8 +73,8 @@ Changelog = "https://github.com/sergeiware/flok/blob/main/CHANGELOG.md"
 Issues = "https://github.com/sergeiware/flok/issues"
 
 [project.scripts]
-flok = "ai_cli.main:cli"
-ai = "ai_cli.main:cli"
+flok = "ai_cli._entry:main"
+ai = "ai_cli._entry:main"
 
 [tool.ai-cli]
 task_prefix = "AI-CLI"

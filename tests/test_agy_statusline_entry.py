@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -140,6 +141,49 @@ def test_given_render_title_args_when_entry_runs_then_emits_title_without_import
     meta = json.loads(proc.stderr)
     assert meta["rc"] == 0
     assert meta["loaded"] == [], f"fast path imported heavy modules: {meta['loaded']}"
+    assert proc.stdout.strip() == "▶ session-1"
+
+
+@pytest.mark.parametrize("command", ["ai", "flok"])
+def test_given_an_installed_command_when_it_renders_the_title_then_the_full_cli_is_not_imported(
+    command: str, tmp_path: Path
+) -> None:
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    target = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["scripts"][command]
+    module, function = target.split(":")
+    code = (
+        "import json, sys\n"
+        f"from {module} import {function} as entry\n"
+        f"sys.argv = [{command!r}, 'sessions', 'render-title']\n"
+        "try:\n"
+        "    entry()\n"
+        "except SystemExit as exc:\n"
+        "    rc = exc.code\n"
+        "else:\n"
+        "    rc = 0\n"
+        f"loaded = [m for m in {FORBIDDEN_FAST_IMPORTS!r} if m in sys.modules]\n"
+        "sys.stderr.write(json.dumps({'rc': rc, 'loaded': loaded}))\n"
+    )
+    env = {
+        **os.environ,
+        "XDG_CONFIG_HOME": str(tmp_path / "config"),
+        "XDG_STATE_HOME": str(tmp_path / "state"),
+        "AI_SESSION_NAME": "session-1",
+    }
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        input=json.dumps({"agent_state": "working"}),
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        env=env,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    meta = json.loads(proc.stderr)
+    assert meta["rc"] == 0
+    assert meta["loaded"] == [], f"{command} imported heavy modules: {meta['loaded']}"
     assert proc.stdout.strip() == "▶ session-1"
 
 
