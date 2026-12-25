@@ -547,7 +547,8 @@ def codex_workspace_config(worktree: Path, session_name: str | None) -> list[str
     ]
     if session_name:
         name = json.dumps(session_name, ensure_ascii=False)
-        overrides.extend(["-c", f"shell_environment_policy.set.{SESSION_NAME_ENV}={name}"])
+        for variable in (SESSION_NAME_ENV, "AGENT_WAKE_SESSION"):
+            overrides.extend(["-c", f"shell_environment_policy.set.{variable}={name}"])
     return overrides
 
 
