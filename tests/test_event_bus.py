@@ -130,7 +130,6 @@ class TestServersFromTheEnvironment:
 
 
 @pytest.mark.usefixtures("configured_servers")
-@pytest.mark.usefixtures("configured_servers")
 class TestOpenBusBackendSelection:
     def test_given_backend_nats_when_open_bus_then_returns_nats_bus_with_configured_servers(self):
         bus = open_bus({"messaging": {"backend": "nats", "nats_servers": ["nats://192.0.2.10:4222"]}})

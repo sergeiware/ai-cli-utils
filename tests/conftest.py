@@ -129,7 +129,6 @@ def _bootstrap_user_state() -> tuple[Path, tempfile.TemporaryDirectory, Path]:
         root = Path(temporary.name).resolve()
         # Replace startup paths even when pytest was launched with the real account home.
         os.environ.update(_state_environment(root))
-        os.environ["AI_CLI_NATS_SERVERS"] = _UNREACHABLE_NATS_SERVER
         for key in ("HOMEDRIVE", "HOMEPATH", "AI_CLI_CANONICAL_WORKTREE_REGISTRY"):
             os.environ.pop(key, None)
         _scrub_credential_environment()
@@ -3023,8 +3022,8 @@ def _no_real_nats_connections(request, monkeypatch):
     behaviour, JetStream handle setup); those tests patch this same name inside their own
     ``with`` block, which nests inside this fixture and therefore still wins.
 
-    A child process does not inherit this patch. The session environment names an unreachable
-    server in ``AI_CLI_NATS_SERVERS`` for those.
+    A child process does not inherit this patch, so ``AI_CLI_NATS_SERVERS`` names an
+    unreachable server for those.
 
     Tests that genuinely want a live server opt out with the ``real_nats`` marker.
     """
@@ -3040,6 +3039,7 @@ def _no_real_nats_connections(request, monkeypatch):
         raise NoServersError("NATS connections are blocked in tests")
 
     monkeypatch.setattr(nats, "connect", _refuse)
+    monkeypatch.setenv("AI_CLI_NATS_SERVERS", _UNREACHABLE_NATS_SERVER)
     yield
 
 
