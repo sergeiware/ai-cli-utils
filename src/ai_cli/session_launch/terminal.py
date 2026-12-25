@@ -671,3 +671,15 @@ def _tmux_session_has_live_pane(session_name: str, *, socket: str | None = None)
         check=False,
     )
     return result.returncode == 0 and "0" in (result.stdout or "").split()
+
+
+def ensure_codex_on_path() -> bool:
+    """Ensure ``codex`` is discoverable on ``PATH``, falling back to ``~/.local/bin``."""
+    if shutil.which("codex"):
+        return True
+    user_bin = str(Path.home() / ".local" / "bin")
+    if shutil.which("codex", path=user_bin):
+        current_path = os.environ.get("PATH", os.defpath)
+        os.environ["PATH"] = os.pathsep.join((current_path, user_bin))
+        return True
+    return False
