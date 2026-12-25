@@ -1866,7 +1866,7 @@ def _launch_bare(
     # Pin the identity the tmux session script exports: the canonical name for every
     # agent, and the task-list namespace for Claude Code and Codex, so the CC task
     # panel survives process restarts and a Codex session resolves its caller.
-    os.environ["AI_SESSION_NAME"] = ai_name
+    os.environ.update(AI_SESSION_NAME=ai_name, AGENT_WAKE_SESSION=ai_name)
     if engine in ("c", "cx"):
         os.environ["CLAUDE_CODE_TASK_LIST_ID"] = ai_name
     try:
@@ -2145,7 +2145,7 @@ def _launch_once(
             )
         _terminal._exec_tmux(tmux_binary.argv_for_socket(tmux_socket, "attach-session", "-t", once_identity.session_id))
         return
-    identity_flags = ["-e", f"AI_SESSION_NAME={ai_name}"]
+    identity_flags = ["-e", f"AI_SESSION_NAME={ai_name}", "-e", f"AGENT_WAKE_SESSION={ai_name}"]
     if engine in ("c", "cx"):
         identity_flags += ["-e", f"CLAUDE_CODE_TASK_LIST_ID={ai_name}"]
     once_args = (
