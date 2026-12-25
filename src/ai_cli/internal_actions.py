@@ -57,6 +57,7 @@ INTERNAL_ACTIONS: dict[str, InternalAction] = {
         "Name a new Codex session, reporting into the launch log",
     ),
     "notify": InternalAction("<session_id> <message>", "Send a desktop notification for a session"),
+    "announce-sessions": InternalAction("", "Run the session start command for every agent already running"),
     "open-vscode-remote": InternalAction(
         "<authority> <absolute_path> [line]", "Open a file on a remote host in VS Code"
     ),
