@@ -1,0 +1,1 @@
+- `[session_register]` gained `start_command`, run for every agent process the launcher starts, and `exit_command`, run when a session is ended by hand. Sessions also see their name in `AGENT_WAKE_SESSION`, and `ai internal announce-sessions` runs the start command for agents already running.
