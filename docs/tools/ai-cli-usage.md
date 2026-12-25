@@ -641,6 +641,22 @@ A launch is also refused when the session list cannot be read.
 `-O`/`--new-session-override "REASON"` starts a new session anyway. The reason is
 appended to `new-session-overrides.jsonl` in the state directory.
 
+#### Descriptive slugs need the owner's approval
+
+A name such as `myproject-box-review-alpha` carries the slug `review`. A person at a terminal
+can start such a session with `ai c review`. An AI session cannot: the launch is refused before
+any name is reserved, and the message prints the same launch without the slug. This covers every
+client, `-F` firstmate launches, and `-R`, `-B` and `-d`. Sessions that already exist still attach
+and resume. `ai migrate-session OLD NEW` refuses an AI session's rename that adds a slug in the same way.
+
+A launch counts as an AI session's when `claude`, `codex`, `agy` or `pi` is among its parent
+processes, when those cannot be read, or when it has no terminal.
+
+`-l`/`--slug-approval TASK` allows the slug when `[session_slug] approval_command` exits 0 for
+that task and slug. Each approved launch is appended to `slug-approvals.jsonl` in the state
+directory. The command is a list of words, such as `["python3", "~/bin/check_approval.py"]`; without it
+every such launch is refused.
+
 ### ai g
 
 ```bash
