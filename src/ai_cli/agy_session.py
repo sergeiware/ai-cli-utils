@@ -238,6 +238,7 @@ AGY_ENV_ALLOW = frozenset(
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE",
         "SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH",
         "AI_HOST", "AI_MACHINE_ID", "AI_SESSION_NAME", "AI_TMUX_SESSION", "AI_HARNESS_CONFIG_HOME",
+        "AGENT_WAKE_SESSION",
         "CLAUDE_CODE_TASK_LIST_ID",
     }
 )  # fmt: skip
@@ -1537,6 +1538,7 @@ def main(argv: list[str] | None = None) -> int:
                     ensure_agy_workspace_trusted(cwd_path)
                 restrict_env(os.environ)
                 os.environ["AI_SESSION_NAME"] = ai_name
+                os.environ["AGENT_WAKE_SESSION"] = ai_name
                 os.environ["AI_CLI_SESSION_NAME"] = ai_name
                 os.environ["CLAUDE_CODE_TASK_LIST_ID"] = ai_name
                 os.environ[SLOT_RECORD_ENV] = record
