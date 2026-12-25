@@ -61,6 +61,7 @@ from . import identity as _session_identity
 from . import migration as _launch_migration
 from . import remote as _remote_launch
 from . import reuse_gate as _reuse_gate
+from . import slug_gate as _slug_gate
 from . import terminal as _terminal
 from .engine_command import _print_agy_tmux_launch
 
@@ -2621,6 +2622,7 @@ def _do_session_launch(
     firstmate: bool = False,
     full_exit_boot: str = "",
     new_session_override: str = "",
+    slug_approval: str = "",
 ) -> None:
     agent_diagnostic_path = os.environ.pop(AGENT_DIAGNOSTIC_ENV, "")
     # One reporter for every line this launch prints. Defaulting to the active one
@@ -2877,19 +2879,26 @@ def _do_session_launch(
         else list(extra_args)
     )
 
-    if not (resume or is_remote or probe or agy_recovery or take_over or replay_recipe is not None):
-        _reuse_gate.require_reuse(
-            engine=engine,
-            name=(naming.custom if naming else None) or name,
-            project=project or ("" if remote else _config.get_current_project_name()),
-            project_prefix=project_prefix,
-            config=config,
-            override=new_session_override,
-            firstmate=firstmate,
-            remote=remote,
-            dry_run=dry_run,
-            reporter=reporter,
-        )
+    came_over_ssh = is_remote and not _slug_gate.parent_agent()
+    if not (resume or probe or agy_recovery or came_over_ssh or replay_recipe is not None):
+        gate = {
+            "engine": engine,
+            "project_prefix": project_prefix,
+            "config": config,
+            "firstmate": firstmate,
+            "remote": remote,
+            "dry_run": dry_run,
+            "reporter": reporter,
+        }
+        repo_alias = (project if remote and project else project_prefix).lower()
+        _slug_gate.require_approval(name=name, naming=naming, repo_alias=repo_alias, approval=slug_approval, **gate)
+        if not (is_remote or take_over):
+            _reuse_gate.require_reuse(
+                name=(naming and naming.custom) or name,
+                project=project or ("" if remote else _config.get_current_project_name()),
+                override=new_session_override,
+                **gate,
+            )
 
     if remote:
         _launch_on_remote_host(

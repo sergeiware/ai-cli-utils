@@ -252,6 +252,20 @@ def _launch_patches(stack: ExitStack, live: bool, real_names: bool = False):
 
 
 class TestCosCommand:
+    @pytest.mark.parametrize("extra", [[], ["-N", "ada"], ["-d"]], ids=["slug", "with-name", "dry-run"])
+    def test_given_an_ai_session_when_it_launches_a_chief_with_a_slug_then_nothing_is_reserved(
+        self, seeded_home, chief_names, extra
+    ):
+        with ExitStack() as stack:
+            launch = _launch_patches(stack, live=False, real_names=True)
+            stack.enter_context(patch("ai_cli.session_launch.slug_gate.launching_agent", return_value="claude"))
+            code, _out, err = run_cli(["ai", "c", "-F", "docs-review", *extra])
+
+        assert code == 1, err
+        assert "may not put the slug" in err
+        launch.assert_not_called()
+        assert cos.read_registration(seeded_home) is None
+
     @pytest.mark.parametrize("dry_run", [False, True])
     def test_given_missing_host_alias_when_chief_launched_then_refuses_without_registration(self, seeded_home, dry_run):
         from ai_cli.session_naming import HostAliasError

@@ -348,6 +348,26 @@ def _migration_stem(repo_root: Path) -> str:
     )
 
 
+def _require_slug_approval(repo_root: Path, old: str, new: str, approval: str, *, dry_run: bool) -> None:
+    """Exit 1 when an AI session renames OLD to a title with a descriptive slug nobody approved."""
+    from . import launch_reporter
+    from .session_launch import slug_gate
+
+    try:
+        stem = _migration_stem(repo_root)
+    except (_session_naming.HostAliasError, _config.ProjectPrefixError):
+        return
+    slug_gate.require_rename_approval(
+        old=old,
+        new=new,
+        stem=stem,
+        config=_config.load_config(),
+        approval=approval,
+        dry_run=dry_run,
+        reporter=launch_reporter.active(),
+    )
+
+
 def _own_name_relabel(repo_root: Path, old: str, new: str) -> tuple[str, str] | None:
     """``(first name, new label)`` when NEW only relabels OLD and keeps its first name; else None.
 

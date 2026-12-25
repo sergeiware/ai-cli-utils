@@ -38,6 +38,7 @@ from .launch_reporter import LaunchReporter
 from .output import Tag, Untagged
 from .session_cli import chief as _chief_launch
 from .session_cli import install as _launch_install
+from .session_launch import allocation as _allocation
 from .session_launch import claude_resume as _claude_resume
 from .session_launch import engine_command as _engine_command
 from .session_launch import identity as _session_identity
@@ -519,20 +520,8 @@ def _dispatch_internal(argv: list[str]) -> None:
             _session_naming.validate_session_text(name, partial=True)
             if firstmate:
                 name = _firstmate.chief_session_name(name)
-            owner = (
-                _config._find_project_dir(
-                    _config.resolve_project_alias(
-                        project, _config.get_project_aliases(project=project, prefix=project_prefix)
-                    )
-                )
-                if project
-                else _session.detect_repo_root()
-            )
-            if owner is None:
-                raise _session_naming.naming_refusal(
-                    "repo registration", project, "select a registered owning repository"
-                )
-            registered_alias = _session_naming.registered_repo_alias(Path(owner))
+            owner = _allocation.owning_repo(project, project_prefix)
+            registered_alias = _session_naming.registered_repo_alias(owner)
             if project_prefix.lower() != registered_alias:
                 raise _session_naming.naming_refusal("repo alias", project_prefix, f"use {registered_alias!r}")
             launch_naming = _session_naming.resolve_launch_naming(project_prefix, config, prompt=True)
@@ -540,7 +529,7 @@ def _dispatch_internal(argv: list[str]) -> None:
                 name,
                 repo_alias=registered_alias,
                 host_alias=launch_naming.host_alias,
-                legacy_repo=Path(owner) if launch_naming.legacy_prefix else None,
+                legacy_repo=owner if launch_naming.legacy_prefix else None,
             )
             if naming.custom:
                 _session_naming.validate_session_text(naming.custom)
@@ -575,6 +564,7 @@ def _dispatch_internal(argv: list[str]) -> None:
                 session_id, ai_name = _session_identity._session_id(engine, target.title, True), target.title
             _out.raw(Untagged.INTERNAL_REPLY, json.dumps({"session_id": session_id, "ai_name": ai_name}))
             sys.exit(0)
+        _allocation.require_approval(engine, name, naming, project_prefix, config, firstmate=firstmate)
         # The remote host names and reserves the session, so the row's machine is the
         # host that can see the worktree and release the name.
         from . import name_prompt as _name_prompt
