@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 import psutil
 import pytest
 from process_ownership import exited_pid, reap, spawn_owned
+from process_wait import scaled
 from test_agy_control import bridge_tmp_path as bridge_tmp_path
 
 from tests import conftest as suite_conftest
@@ -74,7 +75,7 @@ def test_given_root_of_killed_run_with_live_circusd_when_swept_then_daemon_child
 
         assert removed == [root]
         assert not root.exists()
-        daemon.wait(timeout=10)
+        daemon.wait(timeout=scaled(10))
         assert _pid_is_gone(child_pid)
     finally:
         reap(daemon)

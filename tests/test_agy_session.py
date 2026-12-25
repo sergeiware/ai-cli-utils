@@ -16,6 +16,7 @@ from unittest.mock import patch
 import pytest
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from process_ownership import owned_process
+from process_wait import scaled
 from test_agy_control import bridge_tmp_path as bridge_tmp_path
 
 from ai_cli import agy_session, main, session_clients, session_launch_state, session_script, tmux_ownership
@@ -196,7 +197,7 @@ def named_agy_launch(tmp_path, monkeypatch):
 
     def handoff(_file, argv, **_kwargs):
         with owned_process(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as child:
-            stdout, _ = child.communicate(timeout=15)
+            stdout, _ = child.communicate(timeout=scaled(15))
         print(stdout, end="")
         raise SystemExit(child.returncode)
 
