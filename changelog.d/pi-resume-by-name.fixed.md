@@ -1,0 +1,1 @@
+- Relaunching a named Pi session now opens that session instead of the newest session in the directory, which `--continue` also renamed. The launcher records each name's Pi session id and passes `--session-id`.

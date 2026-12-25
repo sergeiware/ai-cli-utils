@@ -145,7 +145,7 @@ The tool installs as a single `ai` command. There is no server component — all
 | `name_prompt.py` | Interactive manual session-name selection (`-N`/`--name`) |
 | `name_reconcile_trigger.py` | Rate-limited background trigger for `ai reconcile-names` |
 | `native_deps.py` | Shared detection and installer machinery for native dependencies outside pip/uv |
-| `pi_adopt.py` | Transfer a saved Pi conversation into the store read by `pi --continue` |
+| `pi_adopt.py` | Transfer a saved Pi conversation into the store a session launch resumes from |
 | `pi_session.py` | Pi CLI launch-flag probing and validation |
 | `planned_reset.py` | Planned weekly quota reset schedules and banked-credit budget normalization |
 | `plugin_refresh.py` | Best-effort Claude Code plugin refresh before interactive agent start |
