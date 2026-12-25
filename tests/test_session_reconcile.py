@@ -13,6 +13,7 @@ from unittest.mock import Mock
 import pytest
 from click.testing import CliRunner
 from process_ownership import reap, spawn_owned_sleeper
+from process_wait import scaled
 
 from ai_cli import session_registry as registry
 from ai_cli import session_run_state as state
@@ -94,7 +95,7 @@ def test_given_orphan_process_when_it_dies_without_callback_then_next_observatio
         assert CliRunner().invoke(_cli_group, ["sessions", "list", "-j"]).exit_code == 0
         assert registry.load_registry()["sessions"][0]["run_state"] == "running"
         child.send_signal(getattr(signal, ending))
-        child.wait(timeout=10)
+        child.wait(timeout=scaled(10))
         assert CliRunner().invoke(_cli_group, ["sessions", "list", "-j"]).exit_code == 0
         assert registry.load_registry()["sessions"][0]["run_state"] == "exited"
     finally:

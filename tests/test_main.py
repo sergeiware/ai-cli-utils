@@ -11,6 +11,7 @@ import posix_shell
 import pytest
 from conftest import hold_file_lock, is_update_child, make_iterm2_config, run_cli
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
+from process_wait import scaled
 
 from ai_cli import session_script as _session_script
 from ai_cli.internal_dispatch import handle_internal
@@ -989,7 +990,7 @@ class TestAutoUpdateIfStaleLockContention:
                 updated = _auto_update_if_stale({"deploy": {"project_path": str(tmp_path)}})
         finally:
             holder.kill()
-            holder.wait(timeout=10)
+            holder.wait(timeout=scaled(10))
 
         assert updated is False
         assert "Warning" in capsys.readouterr().err

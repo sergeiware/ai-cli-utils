@@ -17,6 +17,7 @@ from unittest.mock import patch
 import pytest
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from name_fleet import STEM
+from process_wait import scaled
 from test_iterm2 import make_iterm2_config
 
 from ai_cli import firstmate, session, session_adopt, session_naming, session_registry, session_title
@@ -154,7 +155,7 @@ def _session_number(shell: str, ai_name: str) -> str:
     snippet = (
         f"ai_name={shlex.quote(ai_name)}\n" + "\n".join(lines[start : end + 1]) + '\nprintf "%s" "$_session_num"\n'
     )
-    result = subprocess.run([shell, "-c", snippet], capture_output=True, text=True, timeout=10, check=False)
+    result = subprocess.run([shell, "-c", snippet], capture_output=True, text=True, timeout=scaled(10), check=False)
     assert result.returncode == 0, result.stderr
     return result.stdout
 

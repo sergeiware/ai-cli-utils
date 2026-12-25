@@ -3608,8 +3608,10 @@ def hold_file_lock(path: Path):
 
     def release() -> None:
         if holder.poll() is None:
+            from process_wait import scaled
+
             holder.kill()
-            holder.wait(timeout=10)
+            holder.wait(timeout=scaled(10))
 
     try:
         assert holder.stdout is not None and holder.stdout.readline().strip() == "held"

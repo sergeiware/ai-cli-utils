@@ -47,6 +47,9 @@ MAX_SCALE = 4.0
 IDLE_SPAWN_SECONDS = 0.025
 _PROBE_RUNS = 3
 MEMORY_PRESSURE_PATH = Path("/proc/pressure/memory")
+_POPEN = subprocess.Popen
+_PYTHON = sys.executable
+_DEVNULL = subprocess.DEVNULL
 # A stall share past this already stretches the deadline to the cap.
 _MAX_STALL = 1 - 1 / MAX_SCALE
 
@@ -85,7 +88,8 @@ def load_scale() -> float:
     samples = []
     for _ in range(_PROBE_RUNS):
         started = time.perf_counter()
-        subprocess.run([sys.executable, "-I", "-S", "-c", ""], check=True, capture_output=True)
+        with _POPEN([_PYTHON, "-I", "-S", "-c", ""], stdout=_DEVNULL, stderr=_DEVNULL) as probe:
+            probe.wait()
         samples.append(time.perf_counter() - started)
     contention = max(scale_for(statistics.median(samples)), load_per_core())
     return min(contention / (1 - memory_stall_fraction()), MAX_SCALE)

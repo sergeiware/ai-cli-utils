@@ -15,6 +15,7 @@ import posix_shell
 import pytest
 from conftest import make_iterm2_config
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
+from process_wait import scaled
 
 from ai_cli import iterm2, main, notifications, session_restart, session_script, transport
 from ai_cli.session_launch import engine_command as launch_engine_command
@@ -215,7 +216,7 @@ def test_given_rendered_session_script_when_iterm2_helpers_run_then_non_iterm2_w
         env=run_env,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=scaled(10),
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -258,7 +259,7 @@ def test_given_attached_non_darwin_tmux_when_iterm2_rename_runs_then_emits_osc1_
         env=run_env,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=scaled(10),
         check=False,
     )
     assert result.returncode == 0, result.stderr

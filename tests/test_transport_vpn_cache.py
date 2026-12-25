@@ -84,14 +84,14 @@ print(_is_vpn_active(ttl) if ttl else _is_vpn_active())
             time.sleep(0.01)
         start.touch()
         for proc in workers:
-            stdout, stderr = proc.communicate(timeout=15)
+            stdout, stderr = proc.communicate(timeout=scaled(15))
             assert proc.returncode == 0, stderr
             assert stdout.strip() == "True"
     finally:
         for proc in workers:
             if proc.poll() is None:
                 proc.terminate()
-                proc.wait(timeout=15)
+                proc.wait(timeout=scaled(15))
     assert len(counter.read_text().splitlines()) == expected
     if ttl:
         # Wait out the configured interval, then use the same real entry point.

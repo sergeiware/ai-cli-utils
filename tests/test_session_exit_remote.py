@@ -12,6 +12,7 @@ import psutil
 import pytest
 from click.testing import CliRunner
 from process_ownership import reap, spawn_owned, spawn_owned_sleeper
+from process_wait import scaled
 
 from ai_cli import session_exit, transport
 from ai_cli import session_registry as registry
@@ -78,7 +79,7 @@ def test_remote_mirror_when_exit_requested_then_owner_stops_and_client_receives_
     proc, generation, client, owner, calls = remote_run
     result = CliRunner().invoke(cli, ["exit-session", "c-session-1", *(["-r"] if explicit else []), "-t", "0.1"])
     assert result.exit_code == 0, result.output
-    proc.wait(timeout=3)
+    proc.wait(timeout=scaled(3))
     row = json.loads(client.read_text())["sessions"][0]
     assert row["run_state"] == "exited"
     assert row["generation"] == generation
@@ -120,7 +121,7 @@ def test_remote_self_exit_when_transport_disconnects_then_receipt_stops_reconnec
         host.setattr(registry, "registry_path", lambda: owner)
         result = CliRunner().invoke(cli, ["exit-session", "c-session-1", "-t", "0.1"])
         assert result.exit_code == 0, result.output
-    proc.wait(timeout=3)
+    proc.wait(timeout=scaled(3))
 
     def callback():
         return session_exit.receive_remote_exit("mirror")
@@ -285,7 +286,7 @@ def test_remote_exit_committed_before_cleanup_when_transport_disconnects_then_cl
     result, attempts = _disconnect_once(monkeypatch)
 
     assert result == 0 and len(attempts) == 1
-    proc.wait(timeout=3)
+    proc.wait(timeout=scaled(3))
     teardown = state.exit_teardown(json.loads(owner.read_text())["sessions"][0])
     assert teardown["complete"] is True
     row = json.loads(client.read_text())["sessions"][0]
