@@ -166,7 +166,9 @@ def publish(*, now: bool = False, tick: bool = False) -> PublishResult:
             revision = doc.get("dirty_revision", 0)
             moment = time.time()
             skip_reason = ""
-            if revision <= doc.get("published_revision", 0):
+            heartbeat = float(cfg["heartbeat_seconds"])
+            beat_due = heartbeat > 0 and moment - doc.get("publish_attempt_at", 0) >= heartbeat
+            if revision <= doc.get("published_revision", 0) and not beat_due:
                 skip_reason = "no dirty session state"
             elif not now and moment - doc.get("publish_attempt_at", 0) < float(cfg["debounce_seconds"]):
                 skip_reason = "publication debounced"
