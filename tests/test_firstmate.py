@@ -25,6 +25,7 @@ from conftest import CHIEF_PROJECT, with_environment_config
 from conftest import run_cli as _run_cli
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from launch_naming import record_stopped_session
+from process_wait import scaled
 
 from ai_cli import firstmate as cos
 from ai_cli.session_launch import launch as session_launch
@@ -1545,7 +1546,7 @@ class TestRegistryLock:
                 data["vp_sessions"] = [{"vp_id": "vp/myproject/rekeyed"}]
                 writer_has_lock.set()
                 # An unlocked launcher loads mid-change; a locked one cannot load until release.
-                cos_loaded.wait(timeout=1.0)
+                cos_loaded.wait(timeout=scaled(1.0))
                 tmp = registry.with_name("registry.json.writer-tmp")
                 tmp.write_text(json.dumps(data))
                 tmp.replace(registry)
@@ -1562,12 +1563,12 @@ class TestRegistryLock:
             if path == registry:
                 order.append("cos loaded")
                 cos_loaded.set()
-                writer_saved.wait(timeout=5.0)
+                writer_saved.wait(timeout=scaled(5.0))
             return data
 
         writer = threading.Thread(target=locked_writer)
         writer.start()
-        assert writer_has_lock.wait(timeout=5.0)
+        assert writer_has_lock.wait(timeout=scaled(5.0))
         try:
             with ExitStack() as stack:
                 _launch_patches(stack, live=False)

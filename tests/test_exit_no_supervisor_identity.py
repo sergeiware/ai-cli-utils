@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import psutil
 from process_ownership import reap, spawn_owned
+from process_wait import scaled
 
 from ai_cli import session_adopt, session_exit, session_naming
 from ai_cli import session_registry as registry
@@ -68,6 +69,6 @@ def test_exit_session_without_supervisor_identity_exits_verified_agent(tmp_path,
         )
         assert result.registry_committed is True
         assert result.complete is True
-        child.wait(timeout=5)
+        child.wait(timeout=scaled(5))
     finally:
         reap(child)

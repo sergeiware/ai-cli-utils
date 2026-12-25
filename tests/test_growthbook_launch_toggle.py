@@ -34,6 +34,7 @@ from pathlib import Path
 
 import posix_shell
 import pytest
+from process_wait import scaled
 
 from ai_cli.session_script import get_engine_script
 
@@ -90,7 +91,7 @@ def _run_toggle_block(tmp_path, engine: str, block: str) -> subprocess.Completed
         env={"PATH": _minimal_path_with_python3()},
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=scaled(10),
         check=False,
     )
 

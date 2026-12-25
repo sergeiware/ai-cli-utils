@@ -155,7 +155,9 @@ def pane_session(request, tmp_path, monkeypatch):
     extra_dirs = contextlib.ExitStack()
 
     def tmux(*args):
-        return subprocess.run(["tmux", "-S", socket, *args], capture_output=True, text=True, check=False, timeout=10)
+        return subprocess.run(
+            ["tmux", "-S", socket, *args], capture_output=True, text=True, check=False, timeout=scaled(10)
+        )
 
     class Pane:
         name = "c-session-1"
@@ -358,7 +360,9 @@ def pane_session(request, tmp_path, monkeypatch):
             assert tmux("new-session", "-d", "-s", "caller", "-c", str(local_dir), shell, "-i").returncode == 0
             client = ["env", "-u", "TMUX", "tmux", "-S", socket, "attach-session", "-t", "=caller"]
             outer = ["tmux", "-S", outer_socket, "-f", os.devnull, "new-session", "-d", "-x", "120", "-y", "30"]
-            assert subprocess.run([*outer, *client], capture_output=True, check=False, timeout=10).returncode == 0
+            assert (
+                subprocess.run([*outer, *client], capture_output=True, check=False, timeout=scaled(10)).returncode == 0
+            )
             assert _wait(lambda: bool(tmux("list-clients", "-t", "=caller").stdout)), self.capture()
             runner = tmp_path / "switch.py"
             runner.write_text(
@@ -480,7 +484,7 @@ def pane_session(request, tmp_path, monkeypatch):
                 ["tmux", "-S", str(sock_dir / "outer.sock"), "kill-server"],
                 capture_output=True,
                 check=False,
-                timeout=10,
+                timeout=scaled(10),
             )
             extra_dirs.close()
 
@@ -497,7 +501,11 @@ def short_dir():
 
 def _private_tmux(socket, *args):
     return subprocess.run(
-        ["tmux", "-S", str(socket), "-f", os.devnull, *args], capture_output=True, text=True, check=True, timeout=10
+        ["tmux", "-S", str(socket), "-f", os.devnull, *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=scaled(10),
     )
 
 
