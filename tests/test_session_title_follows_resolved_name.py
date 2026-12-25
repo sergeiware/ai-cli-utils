@@ -38,7 +38,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from conftest import tmux_runnable
 from process_ownership import watch_tmux_directory
-from process_wait import process_wait_seconds
+from process_wait import process_wait_seconds, scaled
 
 from ai_cli import session_naming as _session_naming
 from ai_cli.main import cli
@@ -207,7 +207,7 @@ class _AttachedClient:
     def close(self) -> None:
         with contextlib.suppress(OSError):
             os.killpg(self.process.pid, 9)
-        self.process.wait(timeout=10)
+        self.process.wait(timeout=scaled(10))
         with contextlib.suppress(OSError):
             os.close(self._master)
 

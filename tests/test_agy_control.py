@@ -21,6 +21,7 @@ import portalocker
 import psutil
 import pytest
 from process_ownership import spawn_owned
+from process_wait import scaled
 
 from ai_cli import agy_confined_bridge, agy_control, agy_session
 from ai_cli.agy_control import contract, request
@@ -194,7 +195,7 @@ def slot(agy_env, register_calls, monkeypatch):
         yield process, reply, record, metadata
     finally:
         if process.poll() is None:
-            process.communicate("exit\n", timeout=10)
+            process.communicate("exit\n", timeout=scaled(10))
         deadline = time.monotonic() + 5
         while list(directory.glob(contract()["record_glob"])) and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -254,7 +255,7 @@ def test_given_confined_peer_when_bridge_checks_ancestry_then_kernel_pid_matches
         with spawn_owned(argv, env={}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as runner:
             try:
                 if not select.select([listener], [], [], 5)[0]:
-                    _, stderr = runner.communicate(timeout=5)
+                    _, stderr = runner.communicate(timeout=scaled(5))
                     pytest.fail(f"Bubblewrap client did not connect: {stderr.decode().strip()}")
                 connection, _ = listener.accept()
                 with connection, connection.makefile("rb") as stream:
@@ -269,7 +270,7 @@ def test_given_confined_peer_when_bridge_checks_ancestry_then_kernel_pid_matches
                     assert agy_confined_bridge._is_descendant(pid, runner.pid)
                     assert not agy_confined_bridge._is_descendant(runner.pid, pid)
                     connection.sendall(b"+")
-                assert runner.wait(timeout=5) == 0
+                assert runner.wait(timeout=scaled(5)) == 0
             finally:
                 if runner.poll() is None:
                     runner.terminate()
@@ -451,13 +452,13 @@ def test_given_adopted_agy_slot_when_resumed_then_registers_only_after_first_inv
         assert select.select([process.stdout], [], [], 10)[0]
         assert process.stdout.readline().strip() == ("refused" if register_exit else "confirmed")
         assert register_calls() == [["myproject-wt-1", "%998", "waiting", CONVERSATION]]
-        _, stderr = process.communicate("exit\n", timeout=10)
+        _, stderr = process.communicate("exit\n", timeout=scaled(10))
         assert process.returncode == 0
         warnings = [line for line in stderr.splitlines() if "Antigravity registration refused: no-pane" in line]
         assert len(warnings) == bool(register_exit)
     finally:
         if process.poll() is None:
-            process.communicate("exit\n", timeout=10)
+            process.communicate("exit\n", timeout=scaled(10))
         deadline = time.monotonic() + 5
         while list(directory.glob(contract()["record_glob"])) and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -580,7 +581,7 @@ def test_given_supervised_runner_when_bridge_registers_then_only_trusted_ancesto
         finally:
             assert supervisor.stdin is not None
             supervisor.stdin.close()
-            supervisor.wait(timeout=5)
+            supervisor.wait(timeout=scaled(5))
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Peer authentication uses Linux credentials")
@@ -662,13 +663,13 @@ def test_given_private_bridge_when_same_peer_confirms_twice_then_only_one_reques
                 text=True,
                 capture_output=True,
                 pass_fds=(fd,),
-                timeout=10,
+                timeout=scaled(10),
                 check=True,
             )
         finally:
             os.close(fd)
         assert peer.stdout.strip() == marker.read_text(encoding="utf-8")
-        assert child.wait(timeout=5) == 0
+        assert child.wait(timeout=scaled(5)) == 0
         assert not (directory / reference).exists()
     finally:
         agy_confined_bridge.stop_confined(child)

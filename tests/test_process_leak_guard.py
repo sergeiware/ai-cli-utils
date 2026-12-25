@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 import psutil
 import pytest
 from process_ownership import ReapOutcome, reap, reap_pid_tree, reap_verified_processes, spawn_owned
+from process_wait import scaled
 from test_windows_psmux_interrupt import _teardown_psmux_session
 
 from tests import conftest as suite_conftest
@@ -886,7 +887,7 @@ def test_given_leaked_and_unrelated_processes_when_sessionfinish_runs_then_reaps
         child_ct = float(psutil.Process(child_pid).create_time())
 
         suite_conftest._run_sessionfinish_guards(session)
-        leaked.wait(timeout=10)
+        leaked.wait(timeout=scaled(10))
         assert _pid_is_gone(leaked.pid)
         assert _pid_is_gone(child_pid, create_time=child_ct)
         assert unrelated.poll() is None, "an unrelated process without this run's marker must survive"
@@ -952,7 +953,7 @@ def test_given_spawned_parent_whose_environ_read_fails_when_sessionfinish_runs_t
 
         assert _pid_is_gone(leaked.pid)
         assert _pid_is_gone(child_pid, create_time=child_ct)
-        leaked.wait(timeout=10)
+        leaked.wait(timeout=scaled(10))
         assert session.exitstatus == pytest.ExitCode.TESTS_FAILED
         message = reporter.write_line.call_args.args[0]
         assert f"pid {leaked.pid}: python (matched via parent of a leaked process)" in message
@@ -1182,7 +1183,7 @@ def test_given_leaked_parent_supervising_nested_pytest_controller_and_worker_whe
         assert {item.pid for item in found} == expected_parent_pids
 
         suite_conftest.reap_surviving_pytest_processes(found, run_id=isolated_run_id)
-        leaked.wait(timeout=10)
+        leaked.wait(timeout=scaled(10))
         assert _pid_is_gone(leaked.pid)
         assert _pid_is_gone(actual_parent_pid, create_time=actual_parent_ct)
         assert ctrl_handle.is_running() and ctrl_handle.status() != psutil.STATUS_ZOMBIE
@@ -1326,7 +1327,7 @@ def test_given_access_denied_descendant_when_reap_pid_tree_runs_then_still_reaps
         monkeypatch.setattr(psutil.Process, "status", flaky_status)
 
         assert reap_pid_tree(proc.pid) is True
-        proc.wait(timeout=10)
+        proc.wait(timeout=scaled(10))
         assert _pid_is_gone(proc.pid)
     finally:
         reap(proc)
@@ -1644,8 +1645,8 @@ def test_given_tmux_teardown_failure_when_psmux_teardown_runs_then_still_reaps_s
                 _teardown_psmux_session(fake_tmux, tmp_path, server_name=server_name)
         else:
             _teardown_psmux_session(fake_tmux, tmp_path, server_name=server_name)
-        server_proc.wait(timeout=10)
-        straggler.wait(timeout=10)
+        server_proc.wait(timeout=scaled(10))
+        straggler.wait(timeout=scaled(10))
         assert _pid_is_gone(server_proc.pid)
         assert _pid_is_gone(server_child_pid, create_time=server_child_ct)
         assert _pid_is_gone(straggler.pid)
