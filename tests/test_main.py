@@ -320,7 +320,7 @@ class TestGetEngineScript:
             )
 
         assert 'export PI_TMUX_SESSION="$tmux_session"' in script
-        assert 'if true; then run_agent pi --continue --provider openai-codex --name "$ai_name"; else' in script
+        assert 'if true; then run_agent pi "${_pi_resume[@]}" --provider openai-codex --name "$ai_name"; else' in script
         assert '[[ "$engine" == "p" ]] && export CLAUDE_CODE_TASK_LIST_ID' not in script
 
     def test_given_pi_provider_configured_when_generating_script_then_uses_configured_provider(self):
@@ -336,7 +336,7 @@ class TestGetEngineScript:
                 pi_provider="anthropic",
             )
 
-        assert 'run_agent pi --continue --provider anthropic --name "$ai_name"' in script
+        assert 'run_agent pi "${_pi_resume[@]}" --provider anthropic --name "$ai_name"' in script
 
     def test_given_codex_engine_when_generating_script_then_resumes_confirmed_thread(self):
         script = get_engine_script(
@@ -693,14 +693,17 @@ class TestGetEngineScript:
 
 
 def test_given_pi_or_codex_bare_launches_when_building_the_command_then_each_matches_its_engine_contract():
-    """pi always continues its named session, with an explicit --provider: pi's own
+    """pi opens its named session by id, with an explicit --provider: pi's own
     default provider is silently unready almost everywhere. codex starts unlocked and
     resumes the last session in the worktree."""
-    pi_default = ["pi", "--continue", "--provider", "openai-codex", "--name", "myproject-1"]
+    pi_default = ["pi", "--session-id", "pi-id", "--provider", "openai-codex", "--name", "myproject-1"]
     rows = [
         (("p", {}), pi_default),
         (("p", {"resume": True}), pi_default),
-        (("p", {"pi_provider": "anthropic"}), ["pi", "--continue", "--provider", "anthropic", "--name", "myproject-1"]),
+        (
+            ("p", {"pi_provider": "anthropic"}),
+            ["pi", "--session-id", "pi-id", "--provider", "anthropic", "--name", "myproject-1"],
+        ),
         (("cx", {}), ["codex", "--dangerously-bypass-approvals-and-sandbox"]),
         (("cx", {"resume": True}), ["codex", "--dangerously-bypass-approvals-and-sandbox", "resume", "--last"]),
     ]
@@ -708,6 +711,7 @@ def test_given_pi_or_codex_bare_launches_when_building_the_command_then_each_mat
     with (
         patch("ai_cli.codex_session.exclusive_process_flags", return_value=[]),
         patch("ai_cli.pi_session.provider_requires_model", return_value=False),
+        patch("ai_cli.pi_session.session_id_for", return_value="pi-id"),
     ):
         for (engine, kwargs), expected in rows:
             command = _bare_engine_command(engine, "myproject-1", Path.cwd(), None, "--no-sandbox", [], **kwargs)

@@ -130,7 +130,8 @@ Nothing ever named the thread.
 relaunch, so `ai p <name>` started a new Pi session each time. The bare path continued only
 with `-r`, and `--once` never did. Pi 1.5.2's `--continue` is scoped to the current
 directory (the session worktree) and starts a fresh session when there is none (measured),
-so it is safe on every launch.
+so it was taken as safe on every launch. It is not: it opens the newest session of that
+directory whatever its name, so launches now pass `--session-id` (`pi_session.session_id_for`).
 
 ## Decisions
 

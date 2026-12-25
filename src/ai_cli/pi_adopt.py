@@ -1,4 +1,4 @@
-"""Transfer a saved Pi conversation into the store read by Pi's --continue."""
+"""Transfer a saved Pi conversation into the store a session launch resumes from."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import psutil
 
+from .pi_session import write_session_record
 from .session_adopt import AdoptionError
 from .session_clients import Pi, Record, pi_directory
 
@@ -224,6 +225,7 @@ class PiAdoption(Pi):
             if not installed:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 _write_migration_file(target, data)
+            write_session_record(destination.title, destination.worktree.resolve(), identity)
 
         assignee = record.title if isinstance(record.title, str) else None
         return Transfer(identity, workspace, (f"Copy Pi record and its history from {path}",), apply, assignee)

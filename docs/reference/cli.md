@@ -2556,6 +2556,7 @@ Machine-to-machine actions the session scripts, hooks and remote launches run. T
 | `ai internal resolve-background-target <cwd> <ai_name> [<tmux_session>] [--resume-follows] [--prompted] [--defer-hold-warning] [--session-id=UUID] [--held-seconds=N] [--hold-attempt=N] [--relaunch-started-at=SECONDS]` | Print the background session a launch should attach to, or exit with the hold or stopped status |
 | `ai internal resolve-chief-session [--machine-key KEY] [--fm-home DIR] [--name NAME]` | Print the running firstmate session as JSON, or exit 1 when none runs here |
 | `ai internal resolve-codex-display` | Print the display variables a Codex session needs |
+| `ai internal resolve-pi-session <cwd> <ai_name>` | Print the Pi session id a session opens |
 | `ai internal resolve-codex-session <ai_name>` | Print the Codex thread a session resumes |
 | `ai internal resolve-continue-target <cwd> <ai_name> [--restart]` | Print the Claude Code transcript a resume or restart continues |
 | `ai internal resolve-host-env` | Print where the host environment came from, and the host name |

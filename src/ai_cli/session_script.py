@@ -559,6 +559,14 @@ def get_engine_script(
         pi_flags = []
     pi_flag_tokens = (" " + " ".join(shlex.quote(arg) for arg in pi_flags)) if pi_flags else ""
     pi_extra_tokens = (" " + " ".join(shlex.quote(arg) for arg in resolved_pi_args)) if resolved_pi_args else ""
+    pi_resume_setup = pi_resume_tokens = ""
+    if engine == "p" and not _pi_session.selects_session(resolved_pi_args):
+        pi_resume_setup = (
+            '          _pi_sid=$(ai internal resolve-pi-session "$PWD" "$ai_name") || _pi_sid=""; _pi_resume=()\n'
+            '          if [[ -n "$_pi_sid" ]]; then _pi_resume=(--session-id "$_pi_sid"); '
+            'else _ai_emit warning pi "no Pi session id for $ai_name; starting a new session."; fi\n'
+        )
+        pi_resume_tokens = ' "${_pi_resume[@]}"'
     if engine == "c":
         import tomllib as _tomllib
 
@@ -2550,9 +2558,7 @@ with open(path, 'w') as f:
         elif [[ "$engine" == "p" ]]; then
           (sleep 4; tmux send-keys -t "$tmux_session" "$resume_msg" C-m) &
     # BEGIN RUN STATE pi-continue
-          # Pi's --continue is scoped to the worktree and starts fresh when it holds no
-          # session, so every launch continues; a relaunch is a new tmux session.
-          if true; then run_agent pi --continue{pi_flag_tokens} --name "$ai_name"{pi_extra_tokens}; else
+{pi_resume_setup}          if true; then run_agent pi{pi_resume_tokens}{pi_flag_tokens} --name "$ai_name"{pi_extra_tokens}; else
     # END RUN STATE
           if $first_run; then run_agent pi --provider {shlex.quote(pi_provider)} --name "$ai_name"
           else run_agent pi --continue --provider {shlex.quote(pi_provider)} --name "$ai_name"
@@ -2588,7 +2594,7 @@ with open(path, 'w') as f:
           _run_agy
         elif [[ "$engine" == "p" ]]; then
     # BEGIN RUN STATE pi-continue
-          if true; then run_agent pi --continue{pi_flag_tokens} --name "$ai_name"{pi_extra_tokens}; else
+{pi_resume_setup}          if true; then run_agent pi{pi_resume_tokens}{pi_flag_tokens} --name "$ai_name"{pi_extra_tokens}; else
     # END RUN STATE
           if $first_run; then run_agent pi --provider {shlex.quote(pi_provider)} --name "$ai_name"
           else run_agent pi --continue --provider {shlex.quote(pi_provider)} --name "$ai_name"

@@ -324,6 +324,14 @@ def _dispatch_internal(argv: list[str]) -> None:
         for variable, value in resolution.values.items():
             _out.raw(Untagged.INTERNAL_REPLY, f"{variable}={value}")
         sys.exit(0)
+    elif action == "resolve-pi-session":
+        if len(argv) != 3:
+            _out.emit(Tag.INTERNAL, "usage", internal_usage("resolve-pi-session"), err=True)
+            sys.exit(1)
+        from .pi_session import session_id_for
+
+        _out.raw(Untagged.INTERNAL_REPLY, session_id_for(argv[2], Path(argv[1])))
+        sys.exit(0)
     elif action == "resolve-codex-session":
         if len(argv) != 2:
             _out.emit(Tag.INTERNAL, "usage", internal_usage("resolve-codex-session"), err=True)
