@@ -6,6 +6,7 @@ import json
 import shlex
 import sqlite3
 import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -75,7 +76,8 @@ def test_given_an_antigravity_session_when_deleted_then_its_conversation_goes_an
     restores = [line.split("restore:", 1)[1].strip() for line in result.output.splitlines() if "restore:" in line]
     assert restores, result.output
     for command in restores:
-        subprocess.run(shlex.split(command), check=True)
+        shell = ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
+        subprocess.run(shell if sys.platform == "win32" else shlex.split(command), check=True)
     assert _rows(paths["db"]) == rows_before
     assert json.loads(paths["cache"].read_text()) == cache_before
     assert paths["data"].read_bytes() == b"conversation"
