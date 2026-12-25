@@ -224,7 +224,9 @@ def test_given_the_processes_above_a_launch_when_read_then_an_ai_client_or_a_mis
     monkeypatch, parents, terminal, caller
 ):
     monkeypatch.setattr(slug_gate.psutil, "Process", lambda: type("P", (), {"parents": lambda _self: parents})())
-    monkeypatch.setattr(slug_gate.sys, "stdin", type("In", (), {"isatty": lambda _self: terminal})())
+    stdin = type("In", (), {"isatty": lambda _self: terminal, "fileno": lambda _self: 0})()
+    monkeypatch.setattr(slug_gate.sys, "stdin", stdin)
+    monkeypatch.setattr(slug_gate, "_is_console", lambda _descriptor: True)
 
     assert read_launching_agent() == caller
 
@@ -269,6 +271,13 @@ def test_given_a_rename_that_adds_no_slug_or_a_person_when_renaming_then_it_cont
     _rename(monkeypatch, old, new, caller)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows calls its null device a terminal")
+def test_given_the_windows_null_device_when_asked_for_a_console_then_it_is_none():
+    with Path(os.devnull).open() as null:
+        assert null.isatty()
+        assert not slug_gate._is_console(null.fileno())
+
+
 @pytest.fixture
 def repo(tmp_path):
     path = tmp_path / "myproject"
@@ -299,6 +308,7 @@ def _ai(repo, *args):
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=120,
     )

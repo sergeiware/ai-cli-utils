@@ -87,11 +87,27 @@ def parent_agent() -> str | None:
     return None
 
 
+def _is_console(descriptor: int) -> bool:
+    """Whether a descriptor is a real console: Windows also calls its null device a terminal."""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(descriptor))
+    return bool(ctypes.WinDLL("kernel32").GetConsoleMode(handle, ctypes.byref(wintypes.DWORD())))
+
+
+def _has_terminal() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty() and _is_console(sys.stdin.fileno())
+
+
 def launching_agent() -> str | None:
     """What started this launch when no person can be shown to have: an AI client, or a process without a terminal."""
     if agent := parent_agent():
         return agent
-    return None if sys.stdin is not None and sys.stdin.isatty() else "a process without a terminal"
+    return None if _has_terminal() else "a process without a terminal"
 
 
 def _is_firstmate_name(clean: str) -> bool:
