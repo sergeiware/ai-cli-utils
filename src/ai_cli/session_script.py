@@ -564,7 +564,7 @@ def get_engine_script(
         pi_resume_setup = (
             '          _pi_sid=$(ai internal resolve-pi-session "$PWD" "$ai_name") || _pi_sid=""; _pi_resume=()\n'
             '          if [[ -n "$_pi_sid" ]]; then _pi_resume=(--session-id "$_pi_sid"); '
-            'else _ai_emit warning pi "no Pi session id for $ai_name; starting a new session."; fi\n'
+            'else _ai_emit warning session "no Pi session id for $ai_name; starting a new session."; fi\n'
         )
         pi_resume_tokens = ' "${_pi_resume[@]}"'
     if engine == "c":

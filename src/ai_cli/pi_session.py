@@ -6,9 +6,11 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
+from typing import NoReturn
 
 from . import config as _config
 from .atomic_file import replace_file
@@ -59,6 +61,19 @@ def session_id_for(name: str, cwd: Path, *, home: Path | None = None) -> str:
     session_id = session_id or str(uuid.uuid4())
     write_session_record(name, cwd, session_id)
     return session_id
+
+
+def print_session_id(argv: Sequence[str]) -> NoReturn:
+    """Answer ``ai internal resolve-pi-session <cwd> <ai_name>``."""
+    from . import output
+    from .internal_actions import internal_usage
+    from .output import Tag, Untagged
+
+    if len(argv) != 2:
+        output.emit(Tag.INTERNAL, "usage", internal_usage("resolve-pi-session"), err=True)
+        sys.exit(1)
+    output.raw(Untagged.INTERNAL_REPLY, session_id_for(argv[1], Path(argv[0])))
+    sys.exit(0)
 
 
 class PiLaunchArgError(ValueError):

@@ -316,22 +316,13 @@ def _dispatch_internal(argv: list[str]) -> None:
         _out.raw(Untagged.INTERNAL_REPLY, f"{source} {host}")
         sys.exit(0)
     elif action == "resolve-codex-display":
-        from .codex_display import resolve_codex_display
+        from .codex_display import print_display
 
-        resolution = resolve_codex_display(os.environ)
-        if resolution.reason:
-            LaunchReporter().detail("display", resolution.reason)
-        for variable, value in resolution.values.items():
-            _out.raw(Untagged.INTERNAL_REPLY, f"{variable}={value}")
-        sys.exit(0)
+        print_display()
     elif action == "resolve-pi-session":
-        if len(argv) != 3:
-            _out.emit(Tag.INTERNAL, "usage", internal_usage("resolve-pi-session"), err=True)
-            sys.exit(1)
-        from .pi_session import session_id_for
+        from .pi_session import print_session_id
 
-        _out.raw(Untagged.INTERNAL_REPLY, session_id_for(argv[2], Path(argv[1])))
-        sys.exit(0)
+        print_session_id(argv[1:])
     elif action == "resolve-codex-session":
         if len(argv) != 2:
             _out.emit(Tag.INTERNAL, "usage", internal_usage("resolve-codex-session"), err=True)
