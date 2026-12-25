@@ -29,6 +29,21 @@ def _no_live_routing(monkeypatch):
     monkeypatch.setattr(copier_recovery, "_routed_owner", lambda repo_name: None)
 
 
+@pytest.fixture(autouse=True)
+def visibility(monkeypatch):
+    """GitHub's answer about the project's origin: private, unless a test changes it."""
+    answer = {"stdout": "true\n", "returncode": 0}
+    real = subprocess.run
+
+    def run(args, **kwargs):
+        if list(args[:3]) == ["gh", "repo", "view"]:
+            return subprocess.CompletedProcess(args, answer["returncode"], answer["stdout"], "")
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return answer
+
+
 def _git(repo, *args, check=True):
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=check, env=_git_env())
 
@@ -333,6 +348,25 @@ def test_given_origin_rejects_update_when_entry_runs_then_anchor_is_pushed_and_t
     assert "rejected" in issue.call_args.args[-1].lower()
     summary = next(line for line in capsys.readouterr().out.splitlines() if "PUSH FAILED" in line)
     assert anchor in summary
+
+
+@pytest.mark.parametrize(
+    "answer", [{"stdout": "false\n"}, {"stdout": "", "returncode": 1}], ids=["public", "no answer"]
+)
+def test_given_origin_is_not_confirmed_private_when_entry_runs_then_the_backup_stays_local(
+    recovery_project, visibility, answer
+):
+    project, _, current = recovery_project
+    visibility.update(answer)
+    issue = Mock(return_value="issue-1")
+
+    code, _ = _run(project, current, mode="reject-push", file_issue=issue)
+
+    assert code == copier_update.EX_PARTIAL_MUTATION
+    _assert_removed(project)
+    (anchor,) = _anchors(project)
+    assert _git(project, "ls-remote", "--refs", "origin", anchor).stdout == ""
+    assert "local only" in issue.call_args.args[-1]
 
 
 def test_given_anchor_push_fails_when_entry_runs_then_local_anchor_is_kept_and_temp_state_is_removed(
