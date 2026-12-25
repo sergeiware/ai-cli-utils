@@ -1072,25 +1072,38 @@ SESSION_REGISTER_PLACEHOLDER = "{client}"
 DEFAULT_SESSION_REGISTER_TIMEOUT = 15.0
 
 
+SESSION_REGISTER_COMMANDS = {
+    "command": (SESSION_REGISTER_PLACEHOLDER,),
+    "start_command": ("{name}", "{pid}"),
+    "exit_command": ("{name}",),
+}
+
+
 def read_session_register_config(config: dict) -> dict | None:
-    """``[session_register]``: the optional command for a confirmed Codex or agy launch.
+    """``[session_register]``: the optional commands that tell a registry about agent sessions.
 
     Raises ``ValueError`` for a setting that is present but unusable.
     """
     section = config.get("session_register", {})
     if not isinstance(section, dict):
         raise ValueError("session_register must be a table")
-    command = section.get("command")
-    if command is None or command == []:
+    commands = {}
+    for key, required in SESSION_REGISTER_COMMANDS.items():
+        command = section.get(key)
+        if command is None or command == []:
+            continue
+        if not isinstance(command, list) or not all(isinstance(word, str) and word for word in command):
+            raise ValueError(f"invalid session_register.{key}: use a list of non-empty strings")
+        for placeholder in required:
+            if not any(placeholder in word for word in command):
+                raise ValueError(f"invalid session_register.{key}: no argument contains {placeholder}")
+        commands[key] = command
+    if not commands:
         return None
-    if not isinstance(command, list) or not all(isinstance(word, str) and word for word in command):
-        raise ValueError("invalid session_register.command: use a list of non-empty strings")
-    if not any(SESSION_REGISTER_PLACEHOLDER in word for word in command):
-        raise ValueError(f"invalid session_register.command: no argument contains {SESSION_REGISTER_PLACEHOLDER}")
     timeout = section.get("timeout_seconds", DEFAULT_SESSION_REGISTER_TIMEOUT)
     if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("invalid session_register.timeout_seconds: use a positive number")
-    return {"command": command, "timeout_seconds": float(timeout)}
+    return {**commands, "timeout_seconds": float(timeout)}
 
 
 DEFAULT_STALE_REF_LOCK_TIMEOUT = 180.0
@@ -1513,8 +1526,15 @@ stale_session_timeout = 15
 ## a shell, and its output is captured. A failure or timeout prints one warning line
 ## and the session starts unregistered. Unset: nothing runs.
 # command = ["register-session", "--client", "{client}"]
-## Seconds the command may run before it is stopped. Default 15.
+## Seconds each command may run before it is stopped. Default 15.
 # timeout_seconds = 15
+## Run each time the launcher starts an agent process, for every client. "{name}" is the
+## session name, "{client}" one of claude, codex, agy or pi, "{pid}" the agent process,
+## "{session_id}" the client's own session id and "{pane}" the tmux pane. An argument whose
+## placeholder has no value is left out, so write an optional one as "--pane={pane}".
+# start_command = ["register-session", "up", "{name}", "--client", "{client}", "--pid", "{pid}", "--pane={pane}"]
+## Run when a session ends for good: a manual exit, not a restart, reboot or wind-down.
+# exit_command = ["register-session", "retire", "{name}"]
 
 [stale_ref_lock]
 ## A command that proves a stale git ref lock may be deleted, and deletes it. Before a launch
