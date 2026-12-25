@@ -21,7 +21,7 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 ### Fixed
 
 - `ai delete-session` removes an Antigravity session: it archives the conversation and its index entries, prints the restore commands, and frees the name. It used to refuse.
-
+- Writing the agy quota snapshot no longer leaves empty temp files when the status line command is killed: SIGTERM waits for the write to finish, and older leftovers are removed on the next write.
 - The backup of a failed copier update is pushed only to a repository GitHub confirms as private. Otherwise it stays local, as the message says.
 - The boot relaunch unit no longer keeps a temporary directory from the installing shell in its `PATH`.
 - A session that was running when the host began shutting down is relaunched at the next boot, instead of being recorded as closed by hand (Linux).
