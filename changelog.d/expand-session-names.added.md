@@ -1,0 +1,1 @@
+- Support optional `extra_sources` and JSON-array name lists in `ai_cli.name_list`, expanding the default 3-4 letter session-name seed from 622 to 833 names with common engineering/CLI words excluded and ordinary first names kept.
