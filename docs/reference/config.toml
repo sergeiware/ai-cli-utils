@@ -302,8 +302,15 @@ stale_session_timeout = 15
 ## a shell, and its output is captured. A failure or timeout prints one warning line
 ## and the session starts unregistered. Unset: nothing runs.
 # command = ["register-session", "--client", "{client}"]
-## Seconds the command may run before it is stopped. Default 15.
+## Seconds each command may run before it is stopped. Default 15.
 # timeout_seconds = 15
+## Run each time the launcher starts an agent process, for every client. "{name}" is the
+## session name, "{client}" one of claude, codex, agy or pi, "{pid}" the agent process,
+## "{session_id}" the client's own session id and "{pane}" the tmux pane. An argument whose
+## placeholder has no value is left out, so write an optional one as "--pane={pane}".
+# start_command = ["register-session", "up", "{name}", "--client", "{client}", "--pid", "{pid}", "--pane={pane}"]
+## Run when a session ends for good: a manual exit, not a restart, reboot or wind-down.
+# exit_command = ["register-session", "retire", "{name}"]
 
 [stale_ref_lock]
 ## A command that proves a stale git ref lock may be deleted, and deletes it. Before a launch
