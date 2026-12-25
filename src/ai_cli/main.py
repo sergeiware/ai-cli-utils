@@ -1976,6 +1976,9 @@ def cmd_migrate_transcript(dest, title, session_id, source, keep_source, preserv
 @click.option("-M", "--tmux-session", help="Discover the Antigravity conversation from a tmux session")
 @click.option("-R", "--paired-host", is_flag=True, help="Adopt on the paired host for a g-r- tmux slot")
 @click.option("-S", "--stopped", is_flag=True, help="Confirm Antigravity has stopped when liveness cannot be checked")
+@click.option(
+    "-l", "--slug-approval", default="", metavar="TASK", help="As in `ai c`: the task that approves a slug in the title"
+)
 def cmd_adopt_session(
     name,
     source,
@@ -1995,6 +1998,7 @@ def cmd_adopt_session(
     tmux_session,
     paired_host,
     stopped,
+    slug_approval,
 ):
     """Adopt a session's transcript, tasks, memory and worktree in one pass.
 
@@ -2024,7 +2028,7 @@ def cmd_adopt_session(
         if task_namespace:
             raise click.UsageError("Claude Code task namespace and retitle options require -e claude")
         _session_migrate_cli._adopt_agy(
-            name, repo, source, conversation, pid, tmux_session, paired_host, stopped, dry_run, yes
+            name, repo, source, conversation, pid, tmux_session, paired_host, stopped, dry_run, yes, slug_approval
         )
         return
     named_claude = engine == "claude" and repo is not None and human_name and not any(legacy_claude_options)
@@ -2096,6 +2100,8 @@ def cmd_adopt_session(
         )
         sys.exit(1)
 
+    if new_title:
+        _session_migrate_cli._require_slug_approval(repo_root, name, new_title, slug_approval, dry_run=dry_run)
     if transcript is not None:
         transcript = transcript.resolve()
         # Adoption finds a transcript by title, so make sure that lookup picks this file:
@@ -2229,6 +2235,9 @@ def cmd_adopt_session(
 @click.option("-O", "--over-limit", is_flag=True, help="With -a -T: only names longer than max_name_length")
 @click.option("-e", "--engine", help="Adopt an unmanaged session using this client's adapter")
 @click.option("-C", "--source", type=click.Path(file_okay=False, path_type=Path), help="Unmanaged session workspace")
+@click.option(
+    "-l", "--slug-approval", default="", metavar="TASK", help="As in `ai c`: the task that approves a slug in NEW"
+)
 def cmd_migrate_session(
     old,
     new,
@@ -2247,6 +2256,7 @@ def cmd_migrate_session(
     over_limit,
     engine,
     source,
+    slug_approval,
 ):
     """Move the session in slot OLD (``.worktrees/OLD``) to NEW, losing nothing.
 
@@ -2344,11 +2354,10 @@ def cmd_migrate_session(
         )
     if not old or not new:
         raise click.UsageError("OLD and NEW are both required, or use --to-name or --all --to-names")
-    relabel = (
-        None
-        if (finish or beads_only or accept_kept_hold)
-        else _session_migrate_cli._own_name_relabel(repo_root, old, new)
-    )
+    relabel = None
+    if not (finish or beads_only or accept_kept_hold):
+        _session_migrate_cli._require_slug_approval(repo_root, old, new, slug_approval, dry_run=dry_run)
+        relabel = _session_migrate_cli._own_name_relabel(repo_root, old, new)
     if relabel is not None:
         _session_migrate_cli._require_current_installed_build(dry_run=dry_run)
         name, label = relabel

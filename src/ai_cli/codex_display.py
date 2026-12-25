@@ -25,6 +25,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NoReturn
 
 _PROBE_TIMEOUT_SECONDS = 5
 _GRAPHICAL_TYPES = ("x11", "wayland")
@@ -149,3 +150,17 @@ def resolve_codex_display(env: Mapping[str, str]) -> DisplayResolution:
         values={"DISPLAY": display, "XAUTHORITY": authority},
         reason=f"using DISPLAY {display} and XAUTHORITY {authority} from {label}",
     )
+
+
+def print_display() -> NoReturn:
+    """Answer ``ai internal resolve-codex-display``."""
+    from . import output
+    from .launch_reporter import LaunchReporter
+    from .output import Untagged
+
+    resolution = resolve_codex_display(os.environ)
+    if resolution.reason:
+        LaunchReporter().detail("display", resolution.reason)
+    for variable, value in resolution.values.items():
+        output.raw(Untagged.INTERNAL_REPLY, f"{variable}={value}")
+    sys.exit(0)

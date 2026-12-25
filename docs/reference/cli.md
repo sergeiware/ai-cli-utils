@@ -236,6 +236,7 @@ Arguments:
 | `-M` | `--tmux-session` | `TEXT` | Discover the Antigravity conversation from a tmux session |
 | `-R` | `--paired-host` |  | Adopt on the paired host for a g-r- tmux slot |
 | `-S` | `--stopped` |  | Confirm Antigravity has stopped when liveness cannot be checked |
+| `-l` | `--slug-approval` | `TASK` | As in `ai c`: the task that approves a slug in the title  [default: ""] |
 | `-h` | `--help` |  | Show this message and exit. |
 
 ## ai attach
@@ -309,6 +310,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
 | `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
@@ -521,6 +523,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
 | `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
@@ -694,6 +697,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
 | `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
@@ -1047,6 +1051,7 @@ Arguments:
 | `-O` | `--over-limit` |  | With -a -T: only names longer than max_name_length |
 | `-e` | `--engine` | `TEXT` | Adopt an unmanaged session using this client's adapter |
 | `-C` | `--source` | `DIRECTORY` | Unmanaged session workspace |
+| `-l` | `--slug-approval` | `TASK` | As in `ai c`: the task that approves a slug in NEW  [default: ""] |
 | `-h` | `--help` |  | Show this message and exit. |
 
 ## ai migrate-transcript
@@ -1152,6 +1157,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
 | `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
@@ -2556,6 +2562,7 @@ Machine-to-machine actions the session scripts, hooks and remote launches run. T
 | `ai internal resolve-background-target <cwd> <ai_name> [<tmux_session>] [--resume-follows] [--prompted] [--defer-hold-warning] [--session-id=UUID] [--held-seconds=N] [--hold-attempt=N] [--relaunch-started-at=SECONDS]` | Print the background session a launch should attach to, or exit with the hold or stopped status |
 | `ai internal resolve-chief-session [--machine-key KEY] [--fm-home DIR] [--name NAME]` | Print the running firstmate session as JSON, or exit 1 when none runs here |
 | `ai internal resolve-codex-display` | Print the display variables a Codex session needs |
+| `ai internal resolve-pi-session <cwd> <ai_name>` | Print the Pi session id a session opens |
 | `ai internal resolve-codex-session <ai_name>` | Print the Codex thread a session resumes |
 | `ai internal resolve-continue-target <cwd> <ai_name> [--restart]` | Print the Claude Code transcript a resume or restart continues |
 | `ai internal resolve-host-env` | Print where the host environment came from, and the host name |

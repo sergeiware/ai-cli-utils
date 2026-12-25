@@ -428,6 +428,13 @@ inactive = ["stale", "exited", "stopped", "unknown"]
 ## Login shell that runs busy_command on the peer.
 # shell = "bash"
 
+[session_slug]
+## An AI session may not start a session whose name carries a descriptive slug, as in
+## myproject-box-review-alpha. -l/--slug-approval TASK allows one when this command, run
+## with `--task TASK --slug SLUG`, exits 0. Empty refuses every such launch. A person at a
+## terminal is never asked.
+# approval_command = []
+
 [stale_session_reaper]
 ## The independently supervised reaper evaluates candidates in observe mode by
 ## default. `ai c` starts its Circus watcher when needed. On native Windows,

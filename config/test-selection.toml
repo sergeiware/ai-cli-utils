@@ -205,6 +205,35 @@ tests = [
 reason = "the root conftest gives a launch under test an empty list of resumable sessions; it changes no test body that does not launch, and these tests drive the reuse refusal and the launch paths that run it"
 
 [[conftest_guards]]
+name = "launch-as-a-person"
+units = ["_a_person_launches"]
+tests = [
+    "tests/test_session_slug_gate.py",
+    "tests/test_remote.py",
+    "tests/test_remote_name_prompt.py",
+    "tests/test_session_reuse_gate.py",
+    "tests/test_firstmate.py",
+    "tests/test_agy_session.py",
+    "tests/test_launch_reporter.py",
+    "tests/test_launch_retry_policy.py",
+    "tests/test_migrate_to_name.py",
+    "tests/test_session_migrate_on_launch.py",
+    "tests/test_session_registry.py",
+]
+reason = "the root conftest lets a launch under test count as typed by a person, since a test run has no terminal; it changes no test body that does not launch or rename a session, and these tests drive the slug refusal with the real check put back and the launch and rename paths that run it"
+
+[[conftest_guards]]
+name = "no-live-event-bus"
+units = ["_no_real_nats_connections", "_UNREACHABLE_NATS_SERVER"]
+tests = [
+    "tests/test_event_bus.py",
+    "tests/test_event_bus_callers.py",
+    "tests/test_messaging.py",
+    "tests/test_session_registry.py",
+]
+reason = "the root conftest refuses a connection to a real event bus and names an unreachable server for child processes; it changes no test body that does not open the bus, and these tests drive the refusal, the server override and the callers that publish"
+
+[[conftest_guards]]
 name = "canonical-registry-guard"
 units = ["_guard_real_canonical_worktree_registry"]
 tests = ["tests/test_canonical_registry_isolation.py"]

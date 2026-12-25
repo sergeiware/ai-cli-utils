@@ -307,6 +307,7 @@ run_agent() {{
 ai() {{
   printf 'AI %s\\n' "$*" >> {log}
   if [[ "$1 $2" == "internal resolve-codex-session" && -n "{thread}" ]]; then echo "{thread}"; fi
+  if [[ "$1 $2" == "internal resolve-pi-session" ]]; then echo pi-id; fi
   return 0
 }}
 tmux() {{ printf 'TMUX %s\\n' "$*" >> {log}; }}
@@ -376,11 +377,11 @@ def test_given_resume_prompt_and_no_named_thread_when_launching_then_namer_deliv
 
 
 @posix_only
-def test_given_existing_pi_session_when_relaunching_ai_p_then_continues_it(tmp_path):
+def test_given_existing_pi_session_when_relaunching_ai_p_then_opens_it_by_id(tmp_path):
     with patch("ai_cli.pi_session.provider_requires_model", return_value=False):
         calls = _run_dispatch(tmp_path, "p", first_run=True)
 
-    assert f"RUN pi --continue --provider openai-codex --name {NAME}" in calls
+    assert f"RUN pi --session-id pi-id --provider openai-codex --name {NAME}" in calls
 
 
 HOOK = 'hooks.SessionStart=[{hooks=[{type="command",command="ai internal codex-session-confirm"}]}]'
@@ -543,11 +544,14 @@ def test_given_named_codex_thread_when_bare_launching_ai_cx_then_resumes_that_th
     assert command == ["codex", "--dangerously-bypass-approvals-and-sandbox", "resume", THREAD]
 
 
-def test_given_pi_bare_launch_without_resume_flag_when_launching_then_continues_its_session():
-    with patch("ai_cli.pi_session.provider_requires_model", return_value=False):
+def test_given_pi_bare_launch_without_resume_flag_when_launching_then_opens_it_by_id():
+    with (
+        patch("ai_cli.pi_session.provider_requires_model", return_value=False),
+        patch("ai_cli.pi_session.session_id_for", return_value="pi-id"),
+    ):
         command = _bare_engine_command("p", NAME, Path.cwd(), None, "--no-sandbox", [])
 
-    assert command == ["pi", "--continue", "--provider", "openai-codex", "--name", NAME]
+    assert command == ["pi", "--session-id", "pi-id", "--provider", "openai-codex", "--name", NAME]
 
 
 def _fake_codex(bin_dir: Path, help_text: str) -> None:

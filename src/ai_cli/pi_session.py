@@ -2,14 +2,78 @@
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import subprocess
+import sys
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
+from typing import NoReturn
 
 from . import config as _config
+from .atomic_file import replace_file
 
 _HELP_TIMEOUT_SECONDS = 5
+
+_SESSION_SELECTORS = ("--continue", "-c", "--resume", "-r", "--session", "--session-id", "--fork", "--no-session")
+
+
+def selects_session(args: Sequence[str]) -> bool:
+    return any(arg.partition("=")[0] in _SESSION_SELECTORS for arg in args)
+
+
+def session_record_path(name: str) -> Path:
+    return _config.get_xdg_state_home() / "sessions" / f"{name}.pi.json"
+
+
+def write_session_record(name: str, cwd: Path, session_id: str) -> None:
+    path = session_record_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps({"session_id": session_id, "name": name, "cwd": str(cwd)}), encoding="utf-8")
+    replace_file(temporary, path)
+
+
+def session_id_for(name: str, cwd: Path, *, home: Path | None = None) -> str:
+    """The Pi session id the session ``name`` opens in ``cwd``, recorded for other tools to read.
+
+    Pi's ``--continue`` opens the newest session of the directory whatever its name, so a launch
+    passes ``--session-id``: the newest saved session carrying ``name``, else the recorded id
+    (Pi saves nothing before the first reply), else a new one.
+    """
+    from .session_clients import Pi
+
+    cwd = cwd.resolve()
+    saved = [record for record in Pi(home).records_for(cwd) if record.session_id]
+    named = [record for record in saved if record.title == name]
+    if named:
+        session_id = max(named, key=lambda record: record.path.stat().st_mtime_ns).session_id
+    else:
+        try:
+            recorded = json.loads(session_record_path(name).read_text(encoding="utf-8"))
+            session_id = recorded["session_id"] if recorded["cwd"] == str(cwd) else None
+        except (OSError, ValueError, KeyError, TypeError):
+            session_id = None
+        if any(record.session_id == session_id and record.title for record in saved):
+            session_id = None
+    session_id = session_id or str(uuid.uuid4())
+    write_session_record(name, cwd, session_id)
+    return session_id
+
+
+def print_session_id(argv: Sequence[str]) -> NoReturn:
+    """Answer ``ai internal resolve-pi-session <cwd> <ai_name>``."""
+    from . import output
+    from .internal_actions import internal_usage
+    from .output import Tag, Untagged
+
+    if len(argv) != 2:
+        output.emit(Tag.INTERNAL, "usage", internal_usage("resolve-pi-session"), err=True)
+        sys.exit(1)
+    output.raw(Untagged.INTERNAL_REPLY, session_id_for(argv[1], Path(argv[0])))
+    sys.exit(0)
 
 
 class PiLaunchArgError(ValueError):

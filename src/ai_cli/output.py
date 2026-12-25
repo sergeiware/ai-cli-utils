@@ -929,9 +929,28 @@ def stream_is_tty(*, err: bool = False, file: TextIO | None = None) -> bool:
     return _is_tty(_stream(err, file))
 
 
+def _is_console(stream: TextIO) -> bool:
+    """Whether a terminal stream is a real console: Windows also calls its null device a terminal.
+
+    A stream without a descriptor is not the null device, so what it says of itself stands.
+    """
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    try:
+        descriptor = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return True
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(descriptor))
+    return bool(ctypes.WinDLL("kernel32").GetConsoleMode(handle, ctypes.byref(wintypes.DWORD())))
+
+
 def stdin_is_tty() -> bool:
-    """True when stdin is a terminal; a missing stdin (a process started with no console) is not."""
-    return _is_tty(sys.stdin)
+    """True when stdin is a terminal; a missing stdin (no console) or the null device is not."""
+    return _is_tty(sys.stdin) and _is_console(sys.stdin)
 
 
 def raw(reason: Untagged, text: str, *, err: bool = False, file: TextIO | None = None, nl: bool = True) -> None:
@@ -949,7 +968,7 @@ def raw(reason: Untagged, text: str, *, err: bool = False, file: TextIO | None =
 
 def _interactive() -> bool:
     """Whether a person reads stdout: both stdin and stdout are a terminal."""
-    return sys.stdin.isatty() and stream_is_tty()
+    return stdin_is_tty() and stream_is_tty()
 
 
 def page(reason: Untagged, text: str) -> None:

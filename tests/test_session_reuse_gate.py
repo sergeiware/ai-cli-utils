@@ -234,14 +234,14 @@ def stopped_session(tmp_path, monkeypatch):
 
 
 def test_given_a_stopped_session_when_the_command_launches_a_new_name_then_it_refuses(stopped_session):
-    code, output = _ai(stopped_session, "c", "beta", "-d")
+    code, output = _ai(stopped_session, "c", "-N", "zoe", "-d")
 
     assert code == 1, output
     assert "ai c alpha -p myp -r" in output
 
 
 def test_given_a_stopped_session_when_the_command_has_an_override_then_it_plans_the_launch(stopped_session):
-    code, output = _ai(stopped_session, "c", "beta", "-d", "-O", "the owner authorized it")
+    code, output = _ai(stopped_session, "c", "-N", "zoe", "-d", "-O", "the owner authorized it")
 
     assert code == 0, output
     assert "plan:" in output

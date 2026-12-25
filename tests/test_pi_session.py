@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,6 +14,7 @@ import pytest
 from conftest import run_cli
 
 from ai_cli import config, pi_session
+from ai_cli.session_clients import pi_directory
 from ai_cli.session_launch import engine_command as launch_engine_command
 from ai_cli.session_script import get_engine_script
 
@@ -119,10 +122,11 @@ def test_given_pi_requiring_model_when_generating_bare_and_tmux_commands_then_ma
             pi_args=["--thinking", "high"],
         )
 
-    assert bare_default == ["pi", "--continue", "--name", "myproject-1"]
+    assert bare_default == ["pi", "--session-id", bare_default[2], "--name", "myproject-1"]
     assert bare_with_model == [
         "pi",
-        "--continue",
+        "--session-id",
+        bare_default[2],
         "--provider",
         "anthropic",
         "--model",
@@ -130,9 +134,9 @@ def test_given_pi_requiring_model_when_generating_bare_and_tmux_commands_then_ma
         "--name",
         "myproject-1",
     ]
-    assert 'if true; then run_agent pi --continue --name "$ai_name"; else' in script_default
+    assert 'if true; then run_agent pi "${_pi_resume[@]}" --name "$ai_name"; else' in script_default
     assert (
-        'if true; then run_agent pi --continue --provider anthropic --model claude-sonnet-4 --name "$ai_name" --thinking high; else'
+        'if true; then run_agent pi "${_pi_resume[@]}" --provider anthropic --model claude-sonnet-4 --name "$ai_name" --thinking high; else'
         in script_with_model
     )
 
@@ -157,7 +161,7 @@ def test_given_pi_meta_with_model_and_args_when_regenerated_then_preserves_model
         )
 
     assert (
-        'run_agent pi --continue --provider openai-codex --model gpt-5.3-codex --name "$ai_name" --thinking medium'
+        'run_agent pi "${_pi_resume[@]}" --provider openai-codex --model gpt-5.3-codex --name "$ai_name" --thinking medium'
         in script
     )
 
@@ -221,3 +225,77 @@ def test_given_configured_pi_provider_without_model_on_strict_pi_when_checked_th
         )
         is None
     )
+
+
+def _saved_pi_session(home, cwd, session_id, *names, mtime):
+    path = home / ".pi" / "agent" / "sessions" / pi_directory(str(cwd)) / f"{session_id}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [{"type": "session", "id": session_id, "cwd": str(cwd)}]
+    rows += [{"type": "session_info", "name": name} for name in names]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    os.utime(path, (mtime, mtime))
+
+
+@pytest.fixture
+def pi_store(tmp_path, monkeypatch):
+    home, workspace = tmp_path / "home", tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "state"))
+    monkeypatch.setattr(pi_session, "provider_requires_model", lambda *args, **kwargs: False)
+    return home, workspace.resolve()
+
+
+def _launch(name, workspace, extra=()):
+    command = launch_engine_command._bare_engine_command("p", name, workspace, None, "--no-sandbox", list(extra))
+    return command[command.index("--session-id") + 1] if "--session-id" in command else None
+
+
+def _recorded(name):
+    return json.loads(pi_session.session_record_path(name).read_text(encoding="utf-8"))["session_id"]
+
+
+def test_given_two_named_pi_sessions_when_resuming_the_older_name_then_opens_its_session(pi_store):
+    home, workspace = pi_store
+    _saved_pi_session(home, workspace, "id-alpha", "alpha", mtime=1_000)
+    _saved_pi_session(home, workspace, "id-beta", "beta", mtime=2_000)
+
+    assert _launch("alpha", workspace) == "id-alpha"
+    assert _recorded("alpha") == "id-alpha"
+
+
+def test_given_nothing_saved_yet_when_relaunching_then_keeps_the_recorded_id(pi_store):
+    _home, workspace = pi_store
+
+    first = _launch("alpha", workspace)
+
+    assert uuid.UUID(first)
+    assert _launch("alpha", workspace) == first
+    assert _launch("beta", workspace) != first
+
+
+def test_given_recorded_session_renamed_away_when_relaunching_the_old_name_then_starts_a_new_one(pi_store):
+    home, workspace = pi_store
+    first = _launch("alpha", workspace)
+    _saved_pi_session(home, workspace, first, "alpha", "gamma", mtime=1_000)
+
+    assert _launch("alpha", workspace) != first
+    assert _launch("gamma", workspace) == first
+
+
+@pytest.mark.parametrize("selector", [["--continue"], ["--session", "abc"], ["--no-session"]])
+def test_given_a_session_selector_argument_when_launching_then_adds_no_session_id(pi_store, selector):
+    _home, workspace = pi_store
+
+    assert _launch("alpha", workspace, selector) is None
+    assert not pi_session.session_record_path("alpha").exists()
+
+
+def test_given_a_saved_name_when_the_script_asks_for_its_id_then_prints_it(pi_store):
+    home, workspace = pi_store
+    _saved_pi_session(home, workspace, "id-alpha", "alpha", mtime=1_000)
+
+    result = run_cli(["ai", "internal", "resolve-pi-session", str(workspace), "alpha"])
+
+    assert (result[0], result[1].strip()) == (0, "id-alpha")
