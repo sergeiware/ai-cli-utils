@@ -396,6 +396,14 @@ def test_given_no_person_when_the_command_plans_a_slug_then_it_plans_no_session(
     assert "may not put the slug 'docs" in output
 
 
+def test_given_the_remote_side_of_a_launch_when_a_slug_ends_in_an_unused_index_then_it_starts_nothing(repo):
+    code, output = _ai(repo, "c", "review-alpha-1", "--is-remote", "-d")
+
+    assert code == 2, output
+    assert "no session holds index review-alpha-1" in output
+    assert _worktrees(repo) == 1
+
+
 def test_given_no_person_when_a_retitle_adds_a_slug_then_it_refuses(repo):
     code, output = _ai(repo, "adopt-session", "myp-tst-1", "-c", "retitle", "-T", "myp-tst-docs-1", "-n")
 
