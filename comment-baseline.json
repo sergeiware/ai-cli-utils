@@ -101,7 +101,7 @@
   "src/ai_cli/session_exit.py": 26,
   "src/ai_cli/session_launch/agy_once.py": 3,
   "src/ai_cli/session_launch/claude_resume.py": 13,
-  "src/ai_cli/session_launch/engine_command.py": 22,
+  "src/ai_cli/session_launch/engine_command.py": 20,
   "src/ai_cli/session_launch/identity.py": 8,
   "src/ai_cli/session_launch/launch.py": 461,
   "src/ai_cli/session_launch/migration.py": 3,

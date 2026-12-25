@@ -97,6 +97,7 @@ INTERNAL_ACTIONS: dict[str, InternalAction] = {
         "Print the running firstmate session as JSON, or exit 1 when none runs here",
     ),
     "resolve-codex-display": InternalAction("", "Print the display variables a Codex session needs"),
+    "resolve-pi-session": InternalAction("<cwd> <ai_name>", "Print the Pi session id a session opens"),
     "resolve-codex-session": InternalAction("<ai_name>", "Print the Codex thread a session resumes"),
     "resolve-continue-target": InternalAction(
         "<cwd> <ai_name> [--restart]", "Print the Claude Code transcript a resume or restart continues"
