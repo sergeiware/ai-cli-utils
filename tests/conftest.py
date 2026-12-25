@@ -3269,7 +3269,10 @@ def _isolate_quota_state(tmp_path_factory, monkeypatch):
 @pytest.fixture(autouse=True)
 def _a_person_launches():
     """Launch as a person at a terminal: a test run has none, and may itself run under an AI client."""
-    with patch("ai_cli.session_launch.slug_gate.launching_agent", return_value=None):
+    with (
+        patch("ai_cli.session_launch.slug_gate.launching_agent", return_value=None),
+        patch("ai_cli.session_launch.slug_gate.parent_agent", return_value=None),
+    ):
         yield
 
 

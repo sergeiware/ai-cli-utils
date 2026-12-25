@@ -21,6 +21,7 @@ from ai_cli.session_launch.identity import _NamingRequest
 pytestmark = pytest.mark.usefixtures("refuse_the_hosts_naming_registry", "host_alias")
 
 read_launching_agent = slug_gate.launching_agent
+read_parent_agent = slug_gate.parent_agent
 FIRSTMATE = {"firstmate": {"session_name": "chief"}}
 
 
@@ -240,6 +241,7 @@ def test_given_the_processes_above_a_launch_when_read_then_an_ai_client_or_a_mis
     stdin = type("In", (), {"isatty": lambda _self: terminal, "fileno": lambda _self: 0})()
     monkeypatch.setattr(slug_gate.sys, "stdin", stdin)
     monkeypatch.setattr(output, "_is_console", lambda _stream: True)
+    monkeypatch.setattr(slug_gate, "parent_agent", read_parent_agent)
 
     assert read_launching_agent() == caller
 
@@ -249,6 +251,7 @@ def test_given_unreadable_parents_when_launching_then_the_caller_is_not_taken_fo
         raise psutil.AccessDenied(1)
 
     monkeypatch.setattr(slug_gate.psutil, "Process", denied)
+    monkeypatch.setattr(slug_gate, "parent_agent", read_parent_agent)
 
     assert "cannot be read" in read_launching_agent()
 
