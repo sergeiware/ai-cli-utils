@@ -7,6 +7,7 @@ import psutil
 import pytest
 from click.testing import CliRunner
 from process_ownership import reap, spawn_owned_sleeper
+from process_wait import scaled
 
 from ai_cli import session_registry as registry
 from ai_cli import session_run_state as state
@@ -60,7 +61,7 @@ def test_named_session_when_command_exits_then_state_precedes_signal(exit_target
     assert "exited" in result.output
     # Only the session's own process is signalled (SIGCONT, then SIGTERM, on POSIX).
     assert set(seen) == {proc.pid}
-    proc.wait(timeout=3)
+    proc.wait(timeout=scaled(3))
 
 
 def test_unverified_current_session_when_command_exits_then_no_write_or_signal(exit_target, monkeypatch):
@@ -148,8 +149,8 @@ def test_verified_ancestor_when_current_exit_runs_then_independent_worker_finish
         result = CliRunner().invoke(cli, ["exit-session", "-t", "0.1"])
         assert result.exit_code == 0, result.output
         assert "independent worker" in result.output
-        assert workers[0].wait(timeout=10) == 0
-        proc.wait(timeout=3)
+        assert workers[0].wait(timeout=scaled(10)) == 0
+        proc.wait(timeout=scaled(3))
         row = registry.load_registry()["sessions"][0]
         assert row["run_state"] == "exited"
         assert state.exit_teardown(row)["complete"]
@@ -224,7 +225,7 @@ def test_fenced_tmux_when_supervisor_binds_then_command_removes_exact_session(ex
     result = CliRunner().invoke(cli, ["exit-session", name, "-t", "0.1"])
     assert result.exit_code == 0, result.output
     assert "kill-session -t '$42'" in commands[-1]
-    proc.wait(timeout=3)
+    proc.wait(timeout=scaled(3))
 
 
 def test_slow_tmux_when_supervisor_binds_then_the_bind_retries_instead_of_failing_the_launch(exit_target, monkeypatch):

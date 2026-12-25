@@ -24,6 +24,7 @@ import pytest
 from conftest import run_cli
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from process_ownership import owned_process
+from process_wait import scaled
 
 from ai_cli import config, internal_dispatch, main, session_script
 from ai_cli import session_restart as restart
@@ -1195,7 +1196,7 @@ os._exit(0)
             assert child.poll() is None
             child.stdin.write(b"exit\n")
             child.stdin.flush()
-            assert child.wait(timeout=5) == 0
+            assert child.wait(timeout=scaled(5)) == 0
 
 
 @pytest.mark.parametrize("failure", ["timeout", "exec", "identity"])

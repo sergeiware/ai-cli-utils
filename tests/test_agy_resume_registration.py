@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import pytest
 from process_ownership import spawn_owned
+from process_wait import scaled
 from test_agy_control import FAKE_RUNNER
 from test_agy_control import bridge_tmp_path as bridge_tmp_path
 from test_agy_session import AI_NAME, CONV_1, SLOT, _mark_writer_dead, _seed_agy_home
@@ -204,7 +205,7 @@ def test_given_resumed_unconfined_agy_slot_when_launched_idle_then_control_bridg
         assert len(_read_calls(log)) == 1
     finally:
         if process.poll() is None:
-            process.communicate("exit\n", timeout=10)
+            process.communicate("exit\n", timeout=scaled(10))
         _wait_for_cleanup(directory)
 
 
@@ -231,7 +232,7 @@ def test_given_fresh_unconfined_agy_slot_when_launched_idle_then_control_bridge_
         assert snapshot["phase"] == "unconfirmed"
     finally:
         if process.poll() is None:
-            process.communicate("exit\n", timeout=10)
+            process.communicate("exit\n", timeout=scaled(10))
         _wait_for_cleanup(directory)
 
 
@@ -262,7 +263,7 @@ def test_given_resumed_unconfined_agy_slot_when_registrar_fails_then_control_bri
         assert snapshot["binding"]["conversation_id"] == CONV_1
     finally:
         if process.poll() is None:
-            process.communicate("exit\n", timeout=10)
+            process.communicate("exit\n", timeout=scaled(10))
         _wait_for_cleanup(directory)
 
 
@@ -291,7 +292,7 @@ def test_given_resumed_confined_agy_slot_when_launched_idle_then_control_bridge_
         assert snapshot["binding"]["conversation_id"] == CONV_1
     finally:
         if process.poll() is None:
-            process.communicate("exit\n", timeout=10)
+            process.communicate("exit\n", timeout=scaled(10))
         _wait_for_cleanup(directory)
 
 
