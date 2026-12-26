@@ -4,6 +4,7 @@ import psutil
 import pytest
 from click.testing import CliRunner
 from process_ownership import reap, spawn_owned_sleeper
+from process_wait import scaled
 
 from ai_cli import session_registry as registry
 from ai_cli import session_run_state as state
@@ -51,7 +52,7 @@ def test_given_an_exited_registration_of_the_name_when_exited_by_canonical_name_
     result = CliRunner().invoke(cli, ["exit-session", "session-1", "-t", "0.1"])
 
     assert result.exit_code == 0, result.output
-    proc.wait(timeout=3)
+    proc.wait(timeout=scaled(3))
     assert state.run_state(state._find(registry.load_registry(), live)) == "exited"
     assert state._find(registry.load_registry(), other) == other_before
 
