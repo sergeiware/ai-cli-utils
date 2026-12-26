@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,7 +43,21 @@ class Located:
     stale_tip: str | None = None
 
     def as_json(self) -> dict:
-        return {"row": self.row, "local": self.local, "liveness": self.liveness, "reach": self.reach}
+        return {
+            "row": self.row,
+            "local": self.local,
+            "liveness": self.liveness,
+            "reach": self.reach,
+            "freshness": "stale" if self.stale_tip else "fresh",
+            "warnings": self.notes,
+            "liveness_reading": (
+                liveness_reading(
+                    self.liveness, f"{self.row.get('title') or self.row.get('token')}@{self.row.get('machine')}"
+                )
+                if self.liveness is not None and self.row is not None
+                else None
+            ),
+        }
 
 
 def _run_tool(tool: str, *args: str) -> dict | None:
@@ -100,7 +116,14 @@ def local_reading(row: dict, projects_root: Path) -> dict:
     }
 
 
-def locate(registry: reg.Registry, query: str, host: str, *, projects_root: Path) -> Located:
+def locate(
+    registry: reg.Registry,
+    query: str,
+    host: str,
+    *,
+    projects_root: Path,
+    on_identity: Callable[[Located], None] | None = None,
+) -> Located:
     """All four readings for a name or a full title; ``row`` is None when nothing holds it."""
     notes: list[str] = []
     stale_tip = None
@@ -108,7 +131,7 @@ def locate(registry: reg.Registry, query: str, host: str, *, projects_root: Path
         snapshot = registry.snapshot()
     except reg.RegistryUnreachableError as exc:
         snapshot = registry.snapshot(fetch=False)
-        stale_tip = f"the registry is unreachable ({exc}); showing the last fetched tip"
+        stale_tip = f"the registry is unreachable ({exc}); showing a stale last fetched tip"
         notes.append(stale_tip)
     row = _row_for(snapshot, query)
     if row is None:
@@ -128,15 +151,23 @@ def locate(registry: reg.Registry, query: str, host: str, *, projects_root: Path
         }
         notes.append("named before the session-name registry: no row holds it, so it has no first name")
         return Located(None, local, None, None, notes, stale_tip)
+    if on_identity is not None:
+        on_identity(Located(row, None, None, None, notes.copy(), stale_tip))
     title, machine = str(row.get("title") or row.get("token")), str(row.get("machine"))
     local = liveness = None
     if session_naming.machine_identity(host).matches(machine):
         local = local_reading(row, projects_root)
+        reach = _run_tool(TRANSPORTS_TOOL, "resolve", "--target", f"{title}@{machine}", "--json")
     else:
-        liveness = _run_tool(LIVENESS_TOOL, "status", "--session", f"{title}@{machine}", "--json")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            live_future = pool.submit(_run_tool, LIVENESS_TOOL, "status", "--session", f"{title}@{machine}", "--json")
+            reach_future = pool.submit(
+                _run_tool, TRANSPORTS_TOOL, "resolve", "--target", f"{title}@{machine}", "--json"
+            )
+            liveness = live_future.result()
+            reach = reach_future.result()
         if liveness is None:
             notes.append(f"{LIVENESS_TOOL} is not installed, so whether the session is active on {machine} is unknown")
-    reach = _run_tool(TRANSPORTS_TOOL, "resolve", "--target", f"{title}@{machine}", "--json")
     if reach is None:
         notes.append(f"{TRANSPORTS_TOOL} is not installed, so no messaging rung was resolved")
     return Located(row, local, liveness, reach, notes, stale_tip)
@@ -156,15 +187,28 @@ def liveness_reading(liveness: dict, target: str) -> str:
         if not records:
             return f"unknown: {LIVENESS_TOOL} has no heartbeat record for {target}"
         dicts = [record for record in records if isinstance(record, dict)]
-        record = next((r for r in dicts if r.get("identity") == target), dicts[0] if dicts else {})
+        record = next((r for r in dicts if r.get("identity") == target), None)
+        if record is None:
+            return f"unknown: {LIVENESS_TOOL} has no heartbeat record for {target}"
         word = record.get("status") or record.get("liveness")
         if isinstance(word, str) and word:
             rung = record.get("rung")
             return f"{word} (via {rung})" if isinstance(rung, str) and rung else word
+        return f"unknown: unreadable {LIVENESS_TOOL} record: {json.dumps(record)}"
+    if liveness.get("identity") not in (None, target):
+        return f"unknown: {LIVENESS_TOOL} has no heartbeat record for {target}"
+    word = liveness.get("status") or liveness.get("liveness")
+    if isinstance(word, str) and word:
+        rung = liveness.get("rung")
+        return f"{word} (via {rung})" if isinstance(rung, str) and rung else word
     return f"unknown: unreadable {LIVENESS_TOOL} record: {json.dumps(liveness)}"
 
 
 def describe(located: Located) -> list[str]:
+    notes = [
+        "the registry is unreachable; showing a stale last fetched tip" if note == located.stale_tip else note
+        for note in located.notes
+    ]
     row = located.row
     if row is None:
         local = located.local
@@ -174,7 +218,7 @@ def describe(located: Located) -> list[str]:
         lines.append(f"state      {local['state']}" + (f" (tmux {local['tmux']})" if local["tmux"] else ""))
         lines.append(f"worktree   {local['worktree'] or 'none'}")
         lines.append(f"resume     {local['resume']}")
-        return lines + [f"note       {note}" for note in located.notes]
+        return lines + [f"note       {note}" for note in notes]
     title, machine = row.get("title") or row.get("token"), row.get("machine")
     lines = [f"{row['token']}: {title} on {machine} ({row.get('client') or 'no client'}, {row['kind']})"]
     if located.local is not None:
@@ -184,14 +228,20 @@ def describe(located: Located) -> list[str]:
         if local["transcript"]:
             lines.append(f"transcript {local['transcript']['state']}: {local['transcript']['reason']}")
     if located.liveness is not None:
-        lines.append(f"liveness   {liveness_reading(located.liveness, f'{title}@{machine}')}")
+        reading = liveness_reading(located.liveness, f"{title}@{machine}")
+        if "error" in located.liveness and not located.liveness.get("timed_out"):
+            reading = f"unknown: {LIVENESS_TOOL} unavailable"
+        elif reading.startswith(f"unknown: unreadable {LIVENESS_TOOL} record:"):
+            reading = f"unknown: unreadable {LIVENESS_TOOL} record"
+        lines.append(f"liveness   {reading}")
     if located.reach is not None:
         rung = located.reach.get("rung") or located.reach.get("transport") or located.reach.get("primary")
-        lines.append(f"reach      {rung or json.dumps(located.reach)}")
-        command = located.reach.get("send") or located.reach.get("command")
-        if command:
+        rung = rung if "error" not in located.reach and isinstance(rung, str) and rung else None
+        lines.append(f"reach      {rung or 'unavailable'}")
+        command = located.reach.get("send") or located.reach.get("command") if rung else None
+        if isinstance(command, str) and command:
             lines.append(f"send with  {command}")
-    lines += [f"note       {note}" for note in located.notes]
+    lines += [f"note       {note}" for note in notes]
     return lines
 
 

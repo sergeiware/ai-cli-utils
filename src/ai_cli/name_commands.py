@@ -1149,14 +1149,31 @@ def locate_session_command(query: str, as_json: bool) -> None:
     from . import session_locate
 
     registry = open_registry()
-    located = session_locate.locate(registry, query.lower(), _host(), projects_root=_projects_root())
+    streamed = []
+
+    def show_identity(partial):
+        streamed.extend(session_locate.describe(partial))
+        _out.emit(Tag.NAMES, "locate", "\n".join(streamed))
+        sys.stdout.flush()
+
+    located = session_locate.locate(
+        registry, query.lower(), _host(), projects_root=_projects_root(), on_identity=None if as_json else show_identity
+    )
     if as_json:
         _out.raw(Untagged.JSON, json.dumps(located.as_json(), sort_keys=True))
         sys.exit(0 if located.row is not None or located.local is not None else 1)
     if located.row is None and located.local is None:
-        _out.error(Tag.NAMES, "locate", f"no session holds {query}; `ai list-names` lists every held name")
+        message = (
+            f"no session found for {query} in the stale snapshot; current registry state is unknown"
+            if located.stale_tip
+            else f"no session holds {query}; `ai list-names` lists every held name"
+        )
+        _out.error(Tag.NAMES, "locate", message)
         sys.exit(1)
-    _out.emit(Tag.NAMES, "locate", "\n".join(session_locate.describe(located)))
+    lines = session_locate.describe(located)
+    for line in streamed:
+        lines.remove(line)
+    _out.emit(Tag.NAMES, "locate", "\n".join(lines))
 
 
 CLIENT_EXECUTABLES = {"claude-code": "claude", "codex": "codex", "pi": "pi", "agy": "agy"}
