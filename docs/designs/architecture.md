@@ -163,6 +163,7 @@ The tool installs as a single `ai` command. There is no server component — all
 | `remote_machines.py` | Remote machine discovery, alias resolution, grouped views, and interactive picking |
 | `retry.py` | Shared bounded retry policy with growing per-attempt timeouts and jittered backoff |
 | `self_update.py` | `ai update`, `ai deploy` and the session-launch auto-update: pull, reinstall into the running environment, refresh live session templates; the launch reinstalls only when the packaged source fingerprint changes, backs off after a failure and serializes launchers on an OS lock |
+| `worktree_source.py` | Whether a checkout may become the source of the shared install without being chosen: a linked git worktree may not |
 | `session_adopt_renames.py` | Name-keyed migration steps shared with retitling `ai adopt-session` |
 | `session_bare_owner.py` | Observe a directly exec'd bare agent without changing its terminal process |
 | `session_boot_unit.py` | Install a terminal-independent, one-shot boot relaunch service |
