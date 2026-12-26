@@ -847,10 +847,14 @@ def _publisher_attach(slot: str, config: str, server_config: Sequence[str] = ())
     launch = os.environ.pop(PUBLISHER_ENV, "")
     if not launch:
         return None
-    from .codex_publisher import attach
+    from .codex_publisher import announce_unattached, attach
 
     try:
-        return attach(launch, slot, os.environ.get(SESSION_NAME_ENV, "").strip() or slot, config, server_config)
+        name = os.environ.get(SESSION_NAME_ENV, "").strip() or slot
+        attached = attach(launch, slot, name, config, server_config)
+        if attached is None:
+            announce_unattached()
+        return attached
     except (OSError, ValueError) as exc:
         output.warning(output.Tag.SESSION, "notify", f"Codex notifications are unavailable for this session: {exc}")
         return None

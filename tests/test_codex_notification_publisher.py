@@ -313,7 +313,8 @@ class Launch:
 
     @property
     def phases(self) -> list[str]:
-        return [entry["phase"] for entry in self.publisher if "phase" in entry]
+        """The phases of attaching; ``launch`` belongs to a session that does not."""
+        return [entry["phase"] for entry in self.publisher if entry.get("phase") not in (None, "launch")]
 
     def requests(self, phase: str) -> list[dict]:
         return [entry["request"] for entry in self.publisher if entry.get("phase") == phase]
@@ -1040,6 +1041,7 @@ def test_given_begin_refused_with_exit_3_when_launching_then_no_app_server_start
     assert launch.requests("begin")[0]["paneId"] == "%42"
     assert launch.engines() == []
     assert launch.tui_args() == [TODAY]
+    assert [request["enginePid"] for request in launch.requests("launch")] == [launch.tuis()[0]["pid"]]
     assert launch.notices() == 1, launch.stderr
 
 
