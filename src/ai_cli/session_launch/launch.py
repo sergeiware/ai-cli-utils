@@ -722,6 +722,22 @@ def _check_engine_prerequisites(
     return agy_sign_in_token
 
 
+def _run_remote_detached(command: list[str], started: str, reporter: LaunchReporter) -> int:
+    """Run a remote launch that attaches nothing here, and return its exit code.
+
+    The session outlives this command, so nothing is recorded for this pane and nothing is marked ended.
+    """
+    if shutil.which(command[0]) is None:
+        reporter.error("transport", _remote_launch._missing_ssh_message(command[0]))
+        return 127
+    code = subprocess.run(command, stdin=subprocess.DEVNULL, check=False).returncode
+    if code:
+        reporter.error("transport", f"the detached launch on the remote host exited {code}")
+    else:
+        reporter.phase("session").outcome(started)
+    return code
+
+
 def _launch_on_remote_host(
     *,
     allow_partial_migration: bool,
@@ -1001,6 +1017,14 @@ def _launch_on_remote_host(
         or remote_pane_session
         or _session._new_session_display_name(engine, remote_prefix, name, True)
     )
+    if "--detached" in (remote_args or []):
+        sys.exit(
+            _run_remote_detached(
+                ["ssh", "-T", *ssh_args[2:], f"{remote_shell} -l -c {shlex.quote(remote_cmd)}"],
+                f"{_r_ai_name} running detached on {remote_alias or host}",
+                reporter,
+            )
+        )
     _iterm2_remote_slot = _iterm2._assign_iterm2_color_slot(_r_ai_name, engine)
     _iterm2._emit_iterm2_profile_setup(
         _r_ai_name,
