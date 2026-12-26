@@ -18,6 +18,7 @@ Precedence (highest to lowest):
 
 from __future__ import annotations
 
+import itertools
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -504,10 +505,71 @@ def _flag_already_present(flag: str, present: set[str]) -> bool:
     return flag in present or (flag == "--model" and "-m" in present)
 
 
+_CODEX_PERMISSION_CONFIG_KEYS = frozenset({"sandbox_mode", "approval_policy", "approvals_reviewer"})
+
+
+def _is_codex_permission_config(assignment: str) -> bool:
+    key, sep, _ = assignment.partition("=")
+    if not sep:
+        return False
+    stripped = key.strip()
+    return stripped in _CODEX_PERMISSION_CONFIG_KEYS or stripped.startswith("sandbox_workspace_write.")
+
+
+def split_codex_permission_overrides(extra_args: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Split explicit Codex permission flags/configs into ``(server_overrides, remaining_tui_args)``.
+
+    A remote TUI cannot carry permission flags or ``-c sandbox_mode=...`` when resuming a
+    thread. Extracting them into ``-c`` server overrides lets the app-server / policy gateway
+    enforce the user's explicit restriction while keeping the TUI invocation valid.
+    """
+    server_overrides: list[str] = []
+    remaining: list[str] = []
+    idx = 0
+    total = len(extra_args)
+    while idx < total:
+        token = extra_args[idx]
+        if token == "--":
+            remaining.extend(extra_args[idx:])
+            break
+        if token == "--dangerously-bypass-approvals-and-sandbox":
+            server_overrides.extend(["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"'])
+            idx += 1
+        elif token in {"--sandbox", "-s"} and idx + 1 < total:
+            server_overrides.extend(["-c", f"sandbox_mode={json.dumps(extra_args[idx + 1], ensure_ascii=False)}"])
+            idx += 2
+        elif token.startswith("--sandbox="):
+            mode = token.split("=", 1)[1]
+            server_overrides.extend(["-c", f"sandbox_mode={json.dumps(mode, ensure_ascii=False)}"])
+            idx += 1
+        elif token in {"--ask-for-approval", "-a"} and idx + 1 < total:
+            server_overrides.extend(["-c", f"approval_policy={json.dumps(extra_args[idx + 1], ensure_ascii=False)}"])
+            idx += 2
+        elif token.startswith("--ask-for-approval="):
+            pol = token.split("=", 1)[1]
+            server_overrides.extend(["-c", f"approval_policy={json.dumps(pol, ensure_ascii=False)}"])
+            idx += 1
+        elif token in {"-c", "--config"} and idx + 1 < total and _is_codex_permission_config(extra_args[idx + 1]):
+            server_overrides.extend(["-c", extra_args[idx + 1]])
+            idx += 2
+        elif token.startswith("--config=") and _is_codex_permission_config(token.split("=", 1)[1]):
+            server_overrides.extend(["-c", token.split("=", 1)[1]])
+            idx += 1
+        else:
+            remaining.append(token)
+            idx += 1
+    return server_overrides, remaining
+
+
 def codex_permission_flags(*, sandbox: bool, extra_args: Sequence[str] = ()) -> list[str]:
     """Return Codex permission flags unless ``extra_args`` already selects one."""
     present = _present_flags(extra_args)
     if present & {"--dangerously-bypass-approvals-and-sandbox", "--sandbox", "-s"}:
+        return []
+    overrides, _ = split_codex_permission_overrides(extra_args)
+    if any(
+        arg.split("=", 1)[0].strip() == "sandbox_mode" for flag, arg in itertools.pairwise(overrides) if flag == "-c"
+    ):
         return []
     return list(CODEX_SANDBOX_FLAGS if sandbox else CODEX_UNLOCKED_FLAGS)
 

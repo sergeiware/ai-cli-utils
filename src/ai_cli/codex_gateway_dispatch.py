@@ -39,10 +39,13 @@ _OWNER_READS = frozenset(
         "modelProvider/capabilities/read",
         "account/read",
         "account/rateLimits/read",
+        "account/bedrock/checkGovCloudRequirements",
+        "hooks/list",
         "skills/list",
         "app/list",
         "app/installed",
         "plugin/list",
+        "plugin/installed",
         "mcpServerStatus/list",
         "collaborationMode/list",
         "experimentalFeature/list",
@@ -163,7 +166,8 @@ class BoundGatewayDispatcher:
         if request_id is None or not isinstance(method, str):
             connection.close(code=1008, reason="invalid request")
             return
-        params = message.get("params", {})
+        raw_params = message.get("params")
+        params = {} if raw_params is None else raw_params
         if not isinstance(params, dict):
             await self._deny(connection, request_id)
             return

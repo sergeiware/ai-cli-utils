@@ -466,9 +466,18 @@ def attach(
         _save_json(handoff, {"attached": False})
         return None
     socket_path = record["socketPath"]
+    from .codex_control import identity as _process_identity
+    from .codex_policy_gateway import gateway_command
+
+    owner = _process_identity(os.getpid())
+    engine_cmd = gateway_command(
+        socket_path,
+        owner,
+        ["codex", "-c", hook_config, *server_config, "app-server", "--listen", "stdio://"],
+    )
     try:
         engine = subprocess.Popen(
-            ["codex", "-c", hook_config, *server_config, "app-server", "--listen", f"unix://{socket_path}"],
+            engine_cmd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

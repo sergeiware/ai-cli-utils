@@ -116,6 +116,7 @@ The tool installs as a single `ai` command. There is no server component — all
 | `codex_gateway_ingress.py` | Local Unix-socket WebSocket ingress with peer credential verification |
 | `codex_gateway_policy.py` | Gateway policy admission over engine RPC and policy fence |
 | `codex_policy_fence.py` | Single-owner policy fence requiring fresh attestation after settings changes |
+| `codex_policy_gateway.py` | Runnable local policy gateway mediating a private Codex stdio app-server |
 | `codex_policy_readback.py` | Strict readback verification of Codex thread and config permission policy |
 | `codex_publisher.py` | Launcher side of the Codex notification publisher |
 | `codex_session.py` | Codex session identity: confirmed thread per slot and session name management |
