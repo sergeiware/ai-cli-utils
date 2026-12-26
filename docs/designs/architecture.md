@@ -111,6 +111,12 @@ The tool installs as a single `ai` command. There is no server component — all
 | `codex_adopt.py` | Adopt a stopped thread from Codex's local session store |
 | `codex_control.py` | Live Codex slot attestation bridge; delivery remains on the TUI pane |
 | `codex_display.py` | Pass the verified local graphical session display environment to a Codex child |
+| `codex_engine_rpc.py` | JSON-RPC client for the Codex app-server engine |
+| `codex_gateway_dispatch.py` | Local Codex policy gateway request dispatcher |
+| `codex_gateway_ingress.py` | Local Unix-socket WebSocket ingress with peer credential verification |
+| `codex_gateway_policy.py` | Gateway policy admission over engine RPC and policy fence |
+| `codex_policy_fence.py` | Single-owner policy fence requiring fresh attestation after settings changes |
+| `codex_policy_readback.py` | Strict readback verification of Codex thread and config permission policy |
 | `codex_publisher.py` | Launcher side of the Codex notification publisher |
 | `codex_session.py` | Codex session identity: confirmed thread per slot and session name management |
 | `compact_transport.py` | Resolve the transport used to submit an auto-compact prompt into a session |
