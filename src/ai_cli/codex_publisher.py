@@ -423,12 +423,17 @@ def attach(
     ai_name: str,
     hook_config: str,
     server_config: Sequence[str] = (),
+    *,
+    headless: bool = False,
 ) -> list[str] | None:
     """The TUI's attach arguments once the publisher accepts this launch, else ``None``.
 
     ``launch`` is the session script's ``<wrapper pid>:<launch id>``. Run by the trampoline
     before it execs the TUI: begin, then the engine as this process's own child, then
     running. Every refusal or failure returns ``None``, and the TUI launches as before.
+
+    A ``headless`` launch has its thread in the shared daemon, so its engine is the
+    :mod:`ai_cli.codex_thread_view` that shows only that thread.
     """
     if sys.platform == "win32":
         return None
@@ -466,9 +471,14 @@ def attach(
         _save_json(handoff, {"attached": False})
         return None
     socket_path = record["socketPath"]
+    command = (
+        [sys.executable, "-m", "ai_cli.codex_thread_view", socket_path]
+        if headless
+        else ["codex", "-c", hook_config, *server_config, "app-server", "--listen", f"unix://{socket_path}"]
+    )
     try:
         engine = subprocess.Popen(
-            ["codex", "-c", hook_config, *server_config, "app-server", "--listen", f"unix://{socket_path}"],
+            command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

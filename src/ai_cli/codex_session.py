@@ -614,6 +614,14 @@ def bind_pane(
         if monotonic() >= deadline:
             return f"no Codex thread carried the name within {wait_seconds:.0f}s"
         sleep(POLL_SECONDS)
+    return write_pane_binding(thread_id, pane, home=home, now=now)
+
+
+def write_pane_binding(
+    thread_id: str, pane: str, *, home: Path | None = None, now: Callable[[], float] | None = None
+) -> str | None:
+    """Write :func:`bind_pane`'s record for a thread whose id is known; None once written, else why not."""
+    home = home or codex_home()
     shown = _tmux("display-message", "-p", "-t", pane, "#{session_name}")
     session = shown.stdout.strip() if shown is not None and shown.returncode == 0 else ""
     if not session:
@@ -837,7 +845,9 @@ def exclusive_process_flags(codex: str = "codex", cache_dir: Path | None = None)
     return flags
 
 
-def _publisher_attach(slot: str, config: str, server_config: Sequence[str] = ()) -> list[str] | None:
+def _publisher_attach(
+    slot: str, config: str, server_config: Sequence[str] = (), *, headless: bool = False
+) -> list[str] | None:
     """The TUI's app-server attach arguments when a notification publisher accepts this launch.
 
     The session script hands the trampoline ``PUBLISHER_ENV`` only when it was built with a
@@ -850,7 +860,8 @@ def _publisher_attach(slot: str, config: str, server_config: Sequence[str] = ())
     from .codex_publisher import attach
 
     try:
-        return attach(launch, slot, os.environ.get(SESSION_NAME_ENV, "").strip() or slot, config, server_config)
+        name = os.environ.get(SESSION_NAME_ENV, "").strip() or slot
+        return attach(launch, slot, name, config, server_config, headless=headless)
     except (OSError, ValueError) as exc:
         output.warning(output.Tag.SESSION, "notify", f"Codex notifications are unavailable for this session: {exc}")
         return None
@@ -942,6 +953,7 @@ def main(argv: list[str] | None = None) -> int:
                 raw = raw[:sep]
             start_fresh = None
             sandbox = False
+            headless = False
             if len(raw) < 6 or raw[0] not in {"prepare", "launch"}:
                 raise IdentityError("invalid Codex identity operation")
             args = raw[:6]
@@ -957,6 +969,9 @@ def main(argv: list[str] | None = None) -> int:
                     idx += 1
                 elif tok in {"-U", "--unlocked"}:
                     sandbox = False
+                    idx += 1
+                elif tok == "--headless":
+                    headless = True
                     idx += 1
                 else:
                     raise IdentityError("invalid Codex identity operation")
@@ -995,20 +1010,28 @@ def main(argv: list[str] | None = None) -> int:
                 except ControlBridgeUnavailableError as exc:
                     raise IdentityError(str(exc)) from exc
                 attached = _publisher_attach(
-                    args[3], config, [*codex_permission_config(sandbox=sandbox, extra_args=extra_args), *workspace]
+                    args[3],
+                    config,
+                    [*codex_permission_config(sandbox=sandbox, extra_args=extra_args), *workspace],
+                    headless=headless,
                 )
-                own = attached or exclusive_process_flags()
-                local_permissions = [] if attached else [*perm_flags, *workspace]
                 saved_flags = resume_model_flags(target, extra_args) if target != "new" else []
                 model_flags = saved_flags + _codex_launch_model_flags(
                     session_name or args[3], [*saved_flags, *extra_args]
                 )
-                command = ["codex", "-c", config, *UPDATE_CHECK_OFF, *local_permissions, *model_flags]
-                command.extend(["resume", *own, target] if target != "new" else own)
-                command.extend(extra_args)
-                prompt = _take_prompt()
-                if prompt:
-                    command.append(prompt)
+                if headless:
+                    from .codex_headless import command as headless_command
+
+                    command = headless_command(target, [*perm_flags, *workspace, *model_flags, *extra_args])
+                else:
+                    own = attached or exclusive_process_flags()
+                    local_permissions = [] if attached else [*perm_flags, *workspace]
+                    command = ["codex", "-c", config, *UPDATE_CHECK_OFF, *local_permissions, *model_flags]
+                    command.extend(["resume", *own, target] if target != "new" else own)
+                    command.extend(extra_args)
+                    prompt = _take_prompt()
+                    if prompt:
+                        command.append(prompt)
                 # POSIX exec preserves pid and birth marker, including through
                 # executable shims. No child can run before the reservation exists.
                 from .session_launch.terminal import _exec_handoff
