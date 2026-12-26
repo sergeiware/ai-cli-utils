@@ -151,6 +151,7 @@ def test_given_owner_daily_commands_and_thread_switch_when_routed_then_allowed_a
                     ("thread/goal/clear", {"threadId": "t1"}),
                     ("thread/backgroundTerminals/clean", {"threadId": "t1"}),
                     ("account/usage/read", {}),
+                    ("mcpServer/resource/read", {"threadId": "t1", "server": "status", "uri": "ui://status/footer"}),
                 ],
                 start=3,
             ):
@@ -456,6 +457,9 @@ def test_given_late_observer_and_reconnecting_owner_when_threads_switch_then_cli
             assert "result" in await call(observer, False, 2, "thread/read", {"threadId": "t1"})
             assert "result" in await call(owner1, True, 3, "thread/start", {})
             assert "result" in await call(observer, False, 3, "thread/read", {"threadId": "t2"})
+            resource = {"threadId": "t2", "server": "status", "uri": "ui://status/footer"}
+            refused = await call(observer, False, 5, "mcpServer/resource/read", resource)
+            assert refused["error"]["code"] == -32001
             assert "result" in await call(
                 observer,
                 False,
