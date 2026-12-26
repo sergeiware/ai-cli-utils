@@ -995,6 +995,11 @@ def _file_stamp(status: os.stat_result) -> tuple[int, int, int, int, int]:
     return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns
 
 
+def _reopened_stamp(path: Path) -> tuple[int, int, int, int, int]:
+    with path.open("rb") as source:
+        return _file_stamp(os.fstat(source.fileno()))
+
+
 def _read_mcp_allowlist(path: Path, *, missing_ok: bool) -> list[dict]:
     try:
         with path.open("rb") as source:
@@ -1064,10 +1069,10 @@ def _read_mcp_allowlist(path: Path, *, missing_ok: bool) -> list[dict]:
             _validate_mcp_registration(entry, paths, identities)
         for entry_name, identity, expected in verified:
             name = entry_name
-            if _file_stamp(identity.lstat()) != expected:
+            if identity.is_symlink() or _reopened_stamp(identity) != expected:
                 raise ValueError("stale identity stamp")
         name = path.name
-        if _file_stamp(path.stat()) != opened:
+        if _reopened_stamp(path) != opened:
             raise ValueError("allowlist changed during read")
         return data["servers"]
     except (OSError, ValueError, TypeError) as exc:

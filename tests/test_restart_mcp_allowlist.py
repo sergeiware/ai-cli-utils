@@ -446,3 +446,23 @@ def test_given_core_certificate_when_receipt_key_gates_digest_then_other_plugin_
     assert claude_registration_digest(tree.claude, tree.receipt, identities) == tree.fixture["sha256"]
     with pytest.raises(ValueError):
         claude_registration_digest(tree.claude, tree.receipt, other)
+
+
+def test_given_core_certificate_when_path_and_handle_metadata_differ_then_gate_allows(core_tree, monkeypatch):
+    tree = core_tree
+    real_stat, real_lstat = Path.stat, Path.lstat
+
+    def skew(real):
+        def read(self, *args, **kwargs):
+            result = real(self, *args, **kwargs)
+            if not self.is_relative_to(tree.root):
+                return result
+            fields = {name: getattr(result, name) for name in dir(result) if name.startswith("st_")}
+            fields["st_ctime_ns"] += 1
+            return SimpleNamespace(**fields)
+
+        return read
+
+    monkeypatch.setattr(Path, "stat", skew(real_stat))
+    monkeypatch.setattr(Path, "lstat", skew(real_lstat))
+    restart.descendants_gate(1, tree.cwd)
