@@ -3372,6 +3372,93 @@ def test_given_a_marker_prefix_and_a_delete_guard_when_the_update_pr_opens_then_
     assert git("ls-remote", "origin", "refs/heads/copier-update/abcdef0") != ""
 
 
+def test_given_an_existing_open_pr_with_matching_patch_when_re_run_then_cleanup_deletes_the_temp_branch(
+    guarded_update_worktree, monkeypatch
+):
+    from ai_cli.copier_pr import _open_update_pr
+    from ai_cli.copier_update import _cleanup_worktree
+
+    root, wt_dir, git = guarded_update_worktree
+    monkeypatch.setattr("ai_cli.copier_pr._config.get_worktree_marker_prefix", lambda: "myprefix")
+
+    first = _open_update_pr(wt_dir, "myproject", "https://example.com/project-template.git")
+    assert first.number == 7
+    _cleanup_worktree(root, wt_dir, "copier-update-tmp")
+
+    (root / "other.txt").write_text("unrelated main advance\n")
+    git("add", "other.txt")
+    git("commit", "-q", "-m", "advance main")
+    git("push", "-q", "origin", "main")
+
+    git("worktree", "add", "-q", str(wt_dir), "-b", "copier-update-tmp", "origin/main")
+    (wt_dir / "file.txt").write_text("updated\n")
+    git("-C", str(wt_dir), "commit", "-q", "-am", "chore: copier update from project-template")
+
+    real_run = subprocess.run
+
+    def run_with_existing(cmd, *args, **kwargs):
+        if cmd[0] == "ssh":
+            return subprocess.CompletedProcess(cmd, 0, "hostname github.com\n", "")
+        if cmd[0] == "gh" and cmd[1:3] == ["pr", "list"]:
+            return subprocess.CompletedProcess(
+                cmd, 0, '[{"number": 7, "url": "https://github.com/example/myproject/pull/7"}]\n', ""
+            )
+        if cmd[3:] == ["remote", "get-url", "origin"]:
+            return subprocess.CompletedProcess(cmd, 0, "git@github.com:example/myproject.git\n", "")
+        return real_run(cmd, *args, **kwargs)
+
+    with patch("ai_cli.copier_pr.subprocess.run", side_effect=run_with_existing):
+        reused = _open_update_pr(wt_dir, "myproject", "https://example.com/project-template.git")
+
+    assert reused.number == 7
+    assert git("config", "--get", "branch.copier-update-tmp.myprefix-backup").strip() == (
+        "origin:refs/heads/copier-update/abcdef0"
+    )
+    _cleanup_worktree(root, wt_dir, "copier-update-tmp")
+    assert git("branch", "--list", "copier-update-tmp") == ""
+
+
+def test_given_an_existing_open_pr_with_different_patch_when_re_run_then_backup_marker_is_not_written(
+    guarded_update_worktree, monkeypatch
+):
+    from ai_cli.copier_pr import _open_update_pr
+    from ai_cli.copier_update import _cleanup_worktree
+
+    root, wt_dir, git = guarded_update_worktree
+    monkeypatch.setattr("ai_cli.copier_pr._config.get_worktree_marker_prefix", lambda: "myprefix")
+
+    _open_update_pr(wt_dir, "myproject", "https://example.com/project-template.git")
+    _cleanup_worktree(root, wt_dir, "copier-update-tmp")
+
+    git("worktree", "add", "-q", str(wt_dir), "-b", "copier-update-tmp", "origin/main")
+    (wt_dir / "file.txt").write_text("different local edit\n")
+    git("-C", str(wt_dir), "commit", "-q", "-am", "chore: copier update from project-template")
+
+    real_run = subprocess.run
+
+    def run_with_existing(cmd, *args, **kwargs):
+        if cmd[0] == "ssh":
+            return subprocess.CompletedProcess(cmd, 0, "hostname github.com\n", "")
+        if cmd[0] == "gh" and cmd[1:3] == ["pr", "list"]:
+            return subprocess.CompletedProcess(
+                cmd, 0, '[{"number": 7, "url": "https://github.com/example/myproject/pull/7"}]\n', ""
+            )
+        if cmd[3:] == ["remote", "get-url", "origin"]:
+            return subprocess.CompletedProcess(cmd, 0, "git@github.com:example/myproject.git\n", "")
+        return real_run(cmd, *args, **kwargs)
+
+    with patch("ai_cli.copier_pr.subprocess.run", side_effect=run_with_existing):
+        _open_update_pr(wt_dir, "myproject", "https://example.com/project-template.git")
+
+    probe = subprocess.run(
+        ["git", "-C", str(root), "config", "--get", "branch.copier-update-tmp.myprefix-backup"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode != 0
+
+
 def test_given_no_marker_prefix_when_the_update_pr_opens_then_no_backup_key_is_written(
     guarded_update_worktree, monkeypatch
 ):
