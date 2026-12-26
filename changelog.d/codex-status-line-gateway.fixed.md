@@ -1,0 +1,1 @@
+- A custom Codex status line works again in sessions behind the sandbox policy gateway. The gateway refused `mcpServer/resource/read`, so the status line stopped a few seconds after the session started.
