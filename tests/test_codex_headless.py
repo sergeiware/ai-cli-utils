@@ -49,6 +49,7 @@ class Daemon:
         self.policy = dict(UNLOCKED)
         self.resumed_as: str | None = None
         self.page = 100
+        self.delay = 0.0
         self.clients: set = set()
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
@@ -112,6 +113,8 @@ class Daemon:
                 if "id" not in frame:
                     continue
                 method, params = frame["method"], frame.get("params", {})
+                if method.startswith("turn/"):
+                    await asyncio.sleep(self.delay)
                 await client.send(json.dumps({"id": frame["id"], "result": self._answer(method, params)}))
                 self.requests.append((method, params))
         finally:
@@ -404,7 +407,11 @@ def test_publisher_view_shows_and_accepts_only_the_confirmed_thread(root, daemon
             confirmed[0] = MINE
             assert (await client.call("thread/loaded/list", {"limit": 2})) == {"data": [MINE], "nextCursor": None}
             assert (await client.call("thread/read", {"threadId": MINE}))["thread"]["id"] == MINE
-            for method, params in (("thread/read", {"threadId": OTHER}), ("thread/start", {}), ("thread/list", {})):
+            for method, params in (
+                ("thread/read", {"threadId": OTHER}),
+                ("thread/start", {"threadId": MINE}),
+                ("thread/list", {"threadId": MINE}),
+            ):
                 with pytest.raises(codex_daemon.Refused, match="only its own session"):
                     await client.call(method, params)
             await asyncio.to_thread(daemon.notify, "turn/completed", threadId=OTHER, turn={"id": "theirs"})
@@ -445,7 +452,7 @@ def test_only_a_headless_script_asks_for_the_daemon_and_its_metadata_says_so():
     headless = _script(codex_args=["-m", "some-model"], codex_headless=True)
     assert "codex-headless-check" not in attended and "--headless" not in attended and "_cx_headless" not in attended
     assert "ai internal codex-headless-check -m some-model;" in headless
-    assert re.search(r"codex_session launch .*local-tmux \$\{_cx_headless\[@\]\+.* -- -m some-model", headless)
+    assert re.search(r'codex_session launch .*local-tmux "\$\{_cx_headless\[@\]\}" -- -m some-model', headless)
     assert '"codex_headless": true' in headless
     if shutil.which("bash"):
         subprocess.run(["bash", "-n"], input=headless, text=True, check=True)
@@ -459,25 +466,92 @@ def test_terminal_ui_reason_needs_a_detached_launch():
     assert "--detached" in result.output
 
 
+@pytest.mark.parametrize("shell", ["bash", "zsh"])
+@pytest.mark.parametrize(("mode", "words"), [("", 0), ("--headless", 1)])
+def test_given_the_check_refused_when_the_script_launches_then_no_empty_argument_is_passed(shell, mode, words):
+    if shutil.which(shell) is None:
+        pytest.skip(f"{shell} is not installed")
+    token = re.search(r"local-tmux (\S*_cx_headless\S*)", _script(codex_headless=True))
+    done = subprocess.run(
+        [shell, "-c", f"_cx_headless=({mode}); set -- {token[1]}; echo $#"], capture_output=True, text=True, check=True
+    )
+    assert int(done.stdout) == words
+
+
 @pytest.mark.parametrize(
-    ("detached", "replay", "alive", "reason", "recorded", "expected"),
+    ("detached", "reason", "running", "recipe", "expected"),
     [
-        (True, False, False, "", None, True),
-        (True, False, False, "needs the picker", None, False),
-        (False, False, False, "", True, False),
-        (True, True, False, "", None, False),
-        (True, True, False, "", True, True),
-        (False, False, True, "", True, True),
+        (True, "", None, None, True),
+        (True, "needs the picker", None, None, False),
+        (False, "", None, None, False),
+        (True, "", None, {}, False),
+        (True, "", None, {"codex_headless": True}, True),
+        (False, "", True, None, True),
+        (False, "", False, None, False),
     ],
 )
 def test_a_new_launch_decides_and_a_running_or_replayed_session_keeps_its_mode(
-    tmp_path, monkeypatch, detached, replay, alive, reason, recorded, expected
+    tmp_path, detached, reason, running, recipe, expected
 ):
     from ai_cli.session_launch import launch
 
-    monkeypatch.setattr(launch._config, "get_xdg_state_home", lambda: tmp_path)
-    monkeypatch.setattr(launch._session_registry, "_local_session_alive", lambda _: alive)
-    if recorded is not None:
-        (tmp_path / "session-meta-cx-myproject-1.json").write_text(json.dumps({"codex_headless": recorded}))
-    chosen = launch._codex_headless("cx-myproject-1", detached=detached, replay=replay, tui_reason=reason)
+    script = None
+    if running is not None:
+        script = tmp_path / "session.sh"
+        script.write_text(_script(codex_headless=running))
+    chosen = launch._codex_headless(
+        detached=detached,
+        running=script,
+        replay_recipe=None if recipe is None else {"options": recipe},
+        tui_reason=reason,
+    )
     assert chosen is expected
+
+
+def test_variables_that_may_hold_a_secret_or_guard_the_launch_stay_out_of_the_thread():
+    kept = {"AI_SESSION_NAME": "myproject-1", "PATH": "/bin", "AI_PATTERN": "x", "BEADS_DIR": "/b"}
+    dropped = {
+        "AI_DB_PASS": "x",
+        "AI_PAT": "x",
+        "AI_JWT": "x",
+        "AI_CLI_RUN_GENERATION": "x",
+        "BEADS_DATABASE_URL": "mysql://{}:{}@host/db".format("user", "word"),
+        "HOME": "/home/user",
+    }
+    assert codex_headless.shell_environment(kept | dropped) == kept
+
+
+@pytest.mark.parametrize(
+    ("applied", "problem"),
+    [
+        ({"writableRoots": ["/work", "/data"], "excludeSlashTmp": True}, None),
+        ({"writableRoots": ["/data", "/etc"], "excludeSlashTmp": True}, "/etc"),
+        ({"writableRoots": ["/data"]}, "exclude_slash_tmp"),
+    ],
+)
+def test_a_workspace_sandbox_wider_than_asked_is_refused(applied, problem):
+    options = codex_headless.parse_options(
+        [
+            *("--sandbox", "workspace-write", "-c", 'sandbox_workspace_write.writable_roots=["/data"]'),
+            *("-c", "sandbox_workspace_write.exclude_slash_tmp=true"),
+        ]
+    )
+    answer = {"thread": {"id": MINE}, "cwd": "/work", "sandbox": {"type": "workspaceWrite", **applied}}
+    if problem is None:
+        assert codex_headless.prove(answer, options, "/work", MINE)["id"] == MINE
+    else:
+        with pytest.raises(codex_headless.Fatal, match=problem):
+            codex_headless.prove(answer, options, "/work", MINE)
+
+
+@posix_only
+def test_prompts_typed_while_one_is_being_sent_are_each_sent_once_and_join_its_turn(daemon, pane):
+    session = pane(args=("first",))
+    daemon.delay = 0.6
+    session.shows("runs in the shared daemon")
+    session.type("second\n")
+    time.sleep(0.3)
+    session.type("third\n")
+    until(lambda: len(daemon.sent("turn/steer")) == 2, "both later prompts")
+    texts = [params["input"][0]["text"] for name in ("turn/start", "turn/steer") for params in daemon.sent(name)]
+    assert texts == ["first", "second", "third"]

@@ -2,7 +2,6 @@
 
 import contextlib
 import functools
-import json
 import os
 import secrets
 import shlex
@@ -2585,18 +2584,19 @@ def _create_tmux_session(
     )
 
 
-def _codex_headless(session_id: str, *, detached: bool, replay: bool, tui_reason: str) -> bool:
+def _codex_headless(*, detached: bool, running: Path | None, replay_recipe: dict | None, tui_reason: str) -> bool:
     """Whether a Codex session's script runs it without the terminal UI.
 
     A new launch decides: detached is headless unless a reason for the terminal UI was given.
-    A replay or a reattach keeps what the session's metadata records.
+    A live session keeps what its script (``running``) does, and a replay what its recipe records.
     """
-    if replay or _session_registry._local_session_alive(session_id):
-        path = _config.get_xdg_state_home() / f"session-meta-{session_id}.json"
+    if running is not None:
         try:
-            return bool(json.loads(path.read_text(encoding="utf-8")).get("codex_headless", False))
-        except (OSError, ValueError, AttributeError):
+            return _session_script.CODEX_HEADLESS_CHECK in running.read_text(encoding="utf-8")
+        except OSError:
             return False
+    if replay_recipe is not None:
+        return bool(replay_recipe["options"].get("codex_headless"))
     if detached and tui_reason:
         _launch_reporter.active().detail("session", f"Codex keeps its terminal UI: {tui_reason}")
     return detached and not tui_reason
@@ -3288,6 +3288,8 @@ def _do_session_launch(
     # Antigravity (engine "g") resolves its confirmed conversation ID inside agy_session.
     uuid = None
 
+    codex_headless = False
+
     def _register_run_state(*, new_start):
         try:
             if detached:
@@ -3305,6 +3307,8 @@ def _do_session_launch(
             }
             if unlocked:
                 _launch_opts["unlocked"] = True
+            if codex_headless:
+                _launch_opts["codex_headless"] = True
             if engine == "g" and agy_overrides is not None:
                 _agy_recipe_opts = agy_overrides.to_recipe_dict()
                 if _agy_recipe_opts:
@@ -3425,7 +3429,8 @@ def _do_session_launch(
         },
         probe_repo=probe_repo,
     )
-    script = _session_script.get_engine_script(
+    build_script = functools.partial(
+        _session_script.get_engine_script,
         engine,
         ai_name,
         session_id,
@@ -3444,10 +3449,6 @@ def _do_session_launch(
         agy_confined=confined if engine == "g" else False,
         claude_args=list(extra_args) if engine == "c" and extra_args else None,
         codex_args=list(extra_args) if engine == "cx" and extra_args else None,
-        codex_headless=engine == "cx"
-        and _codex_headless(
-            session_id, detached=detached, replay=replay_recipe is not None, tui_reason=codex_tui_reason
-        ),
         resume=resume,
         pi_provider=pi_provider,
         pi_model=pi_model,
@@ -3487,9 +3488,16 @@ def _do_session_launch(
     # mtime check detects updates (e.g. after `ai update`) and hot-reloads. Written
     # only when the template actually changed — otherwise a plain re-attach would bump
     # the mtime and make the running wrapper exec a pointless reload.
-    _register_run_state(new_start=existing.returncode != 0)
     _sessions_dir = _config.get_xdg_state_home() / "sessions"
     _script_path = str(_sessions_dir / f"{session_id}.sh")
+    codex_headless = engine == "cx" and _codex_headless(
+        detached=detached,
+        running=Path(_script_path) if existing.returncode == 0 else None,
+        replay_recipe=replay_recipe,
+        tui_reason=codex_tui_reason,
+    )
+    _register_run_state(new_start=existing.returncode != 0)
+    script = build_script(codex_headless=codex_headless)
     _engine_command._write_launch_script_if_changed(Path(_script_path), script)
 
     if existing.returncode == 0:

@@ -55,7 +55,9 @@ _SHELL_SET = "shell_environment_policy.set"
 _SHELL_VARIABLES = re.compile(
     r"(AI|BEADS)_[A-Z0-9_]+|CLAUDE_CODE_TASK_LIST_ID|AGENT_WAKE_SESSION|VIRTUAL_ENV|TMUX|TMUX_PANE|PATH"
 )
-_SECRET_NAMES = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH")
+_SECRET_NAMES = re.compile(r"KEY|TOKEN|SECRET|PASS|CRED|AUTH|JWT|COOKIE|BEARER|PRIVATE|DSN|_PAT(?:_|$)|^AI_CLI_")
+"""Names that suggest a secret, and the launcher's own variables, some of which guard a session's exit."""
+_SECRET_VALUES = re.compile(r"://[^/\s@]*:[^/\s@]*@")
 _COMMAND = re.compile(r"/([a-z][a-z-]*)(?:\s+(.*))?", re.DOTALL)
 _ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|O.|.)")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
@@ -166,12 +168,12 @@ def shell_environment(environ: Mapping[str, str]) -> dict[str, str]:
     """This session's variables for the commands its thread runs.
 
     The daemon serves every session, so commands inherit the daemon's environment. The thread's
-    configuration is stored and shown by clients, so a variable whose name suggests a secret stays out.
+    configuration is stored and shown by clients, so a variable that may hold a secret stays out.
     """
     return {
         name: value
         for name, value in environ.items()
-        if _SHELL_VARIABLES.fullmatch(name) and not _SECRET_NAMES.search(name)
+        if _SHELL_VARIABLES.fullmatch(name) and not _SECRET_NAMES.search(name) and not _SECRET_VALUES.search(value)
     }
 
 
@@ -210,7 +212,28 @@ def prove(result: Mapping, options: Options, cwd: str, target: str | None) -> di
         raise Fatal(f"the thread's sandbox is {kind}, not {options.sandbox}")
     if options.approval is not None and result.get("approvalPolicy") != options.approval:
         raise Fatal(f"the thread's approval policy is {result.get('approvalPolicy')}, not {options.approval}")
+    if kind == "workspaceWrite":
+        _prove_workspace(sandbox, options.config, cwd)
     return thread
+
+
+def _prove_workspace(sandbox: Mapping, config: Mapping, cwd: str) -> None:
+    """Refuse a workspace sandbox that is wider than the launch asked for."""
+    asked = config.get("sandbox_workspace_write")
+    asked = dict(asked) if isinstance(asked, dict) else {}
+    for key, value in config.items():
+        if key.startswith("sandbox_workspace_write."):
+            asked[key.partition(".")[2]] = value
+    if "writable_roots" in asked:
+        allowed = {Path(root).resolve() for root in (*asked["writable_roots"], cwd)}
+        extra = [root for root in sandbox.get("writableRoots", []) if Path(root).resolve() not in allowed]
+        if extra:
+            raise Fatal(f"the thread may also write to {', '.join(extra)}")
+    for key, applied in (("exclude_slash_tmp", "excludeSlashTmp"), ("exclude_tmpdir_env_var", "excludeTmpdirEnvVar")):
+        if asked.get(key) is True and sandbox.get(applied) is not True:
+            raise Fatal(f"the thread's sandbox did not apply {key}")
+    if asked.get("network_access") is False and sandbox.get("networkAccess") is True:
+        raise Fatal("the thread's sandbox has network access")
 
 
 def _shown(text: str) -> str:
@@ -265,6 +288,7 @@ class Session:
         self.queue: deque[str] = deque()
         self.stop = asyncio.Event()
         self.client: Client | None = None
+        self._flushing = asyncio.Lock()
         self._sent: deque[str] = deque(maxlen=20)
         self._saved = False
         """Whether the slot record holds the thread's rollout, without which it cannot be resumed."""
@@ -313,8 +337,11 @@ class Session:
             async with asyncio.timeout(_CONFIRM_SECONDS):
                 await child.communicate(json.dumps(event).encode())
         except TimeoutError:
-            child.kill()
-            await child.wait()
+            pass
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
         if child.returncode != 0:
             raise Fatal("the session slot did not accept this thread")
         self._saved = saved
@@ -330,6 +357,15 @@ class Session:
 
     async def flush(self) -> None:
         """Send waiting prompts; one the daemon refuses now is sent again when the turn ends."""
+        async with self._flushing:
+            await self._flush()
+
+    async def _start(self, message: list[dict]) -> None:
+        turn = (await self._call("turn/start", input=message)).get("turn")
+        if isinstance(turn, dict) and isinstance(turn.get("id"), str):
+            self.turn = turn["id"]
+
+    async def _flush(self) -> None:
         while self.queue and self.client is not None:
             text = self.queue[0]
             message = [{"type": "text", "text": text, "text_elements": []}]
@@ -339,9 +375,9 @@ class Session:
                     try:
                         await self._call("turn/steer", expectedTurnId=self.turn, input=message)
                     except Refused:
-                        await self._call("turn/start", input=message)
+                        await self._start(message)
                 else:
-                    await self._call("turn/start", input=message)
+                    await self._start(message)
             except Refused as exc:
                 show(f"Codex did not take the prompt yet: {exc}")
                 return

@@ -447,6 +447,7 @@ _CODEX_PUBLISHER_START = '        # The optional notification publisher (docs/de
 _CODEX_PUBLISHER_END = '        unset AI_CLI_CODEX_PUBLISHER\n        # The monitor calls finish on TERM, bounded by the publisher timeout, then stops the engine.\n        kill -TERM "$_cx_monitor_pid" 2>/dev/null || true\n        while kill -0 "$_cx_monitor_pid" 2>/dev/null; do wait "$_cx_monitor_pid" 2>/dev/null; done\n'
 
 
+CODEX_HEADLESS_CHECK = "ai internal codex-headless-check"
 _CODEX_HEADLESS_CHECK = """        # A detached session runs in the shared Codex daemon when it can
         # (docs/designs/codex-headless-sessions.md); that driver names the thread and records the pane itself.
         local _cx_headless=()
@@ -624,7 +625,7 @@ def get_engine_script(
         _CODEX_HEADLESS_CHECK.replace("@ARGS@", codex_extra_tokens.removeprefix(" --")) if codex_headless else ""
     )
     codex_attended = "(( ${#_cx_headless[@]} == 0 )) && " if codex_headless else ""
-    codex_headless_token = ' ${_cx_headless[@]+"${_cx_headless[@]}"}' if codex_headless else ""
+    codex_headless_token = ' "${_cx_headless[@]}"' if codex_headless else ""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", project_prefix):
         raise ValueError("project_prefix has an invalid format")
     shell = {
