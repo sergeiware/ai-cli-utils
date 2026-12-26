@@ -28,7 +28,7 @@ import psutil
 
 from . import output as _out
 from .atomic_file import replace_file
-from .config import get_xdg_state_home
+from .config import ai_command, get_xdg_state_home
 from .output import Tag, Untagged
 from .session_restart import _atomic_json
 from .session_script import _current_update_commit
@@ -1242,7 +1242,7 @@ def _ensure_vpn_watcher(config: dict) -> None:
             statuses = result.get("statuses", {}) if isinstance(result, dict) else {}
             if "watch-vpn" in statuses:
                 return
-        ai_bin = shutil.which("ai") or "ai"
+        ai_bin = ai_command()
         client.send_message(
             "add",
             name="watch-vpn",
