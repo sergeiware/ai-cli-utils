@@ -587,6 +587,26 @@ def test_snapshot_note_formats_sub_hour_age_in_minutes():
     assert "1 minute old" in session_commands._snapshot_note("host-b", one_min, now)
 
 
+@pytest.mark.parametrize(
+    ("publish_settings", "age_minutes", "stale"),
+    [({}, 24, False), ({}, 26, True), ({"heartbeat_seconds": 1200}, 26, False), ({"heartbeat_seconds": 0}, 26, False)],
+)
+def test_given_a_snapshot_age_when_noted_then_it_is_stale_past_two_and_a_half_heartbeats(
+    monkeypatch, publish_settings, age_minutes, stale
+):
+    from datetime import UTC, datetime, timedelta
+
+    from ai_cli import config, session_commands
+
+    cfg = {"session_relaunch": {"publish": publish_settings}}
+    monkeypatch.setattr(config, "load_config", lambda **_kwargs: cfg)
+    now = datetime(2026, 1, 4, 12, 0, tzinfo=UTC)
+    published = (now - timedelta(minutes=age_minutes)).isoformat()
+
+    assert session_commands._snapshot_is_stale(published, now) is stale
+    assert ("; stale" in session_commands._snapshot_note("host-b", published, now)) is stale
+
+
 def test_given_canonical_sessions_without_runtime_rows_when_listed_then_both_hosts_appear(configured_fleet, tmp_path):
     repo = configured_fleet
     policy = repo / name_registry.POLICY_MARKER

@@ -335,7 +335,9 @@ def sequence():
 @sessions.command(
     "publish",
     help="Publish a session snapshot to the configured repo. A missing snapshot or a changed "
-    "publication host ID publishes immediately. Other updates wait for the debounce window.",
+    "publication host ID publishes immediately. Other updates wait for the debounce window. "
+    "An unchanged snapshot is published again after `heartbeat_seconds` (10 minutes by default), and "
+    "`ai sessions list` marks a snapshot stale after 2.5 times that.",
 )
 @click.option("-n", "--now", is_flag=True, help="Ignore the debounce window")
 @click.option("-t", "--tick", is_flag=True, help="Run one publication timer tick")
@@ -448,7 +450,9 @@ def _snapshot_rows(host: str, doc: dict, *, stale: bool = False) -> list[session
     return rows
 
 
-_SNAPSHOT_STALE_AFTER = timedelta(days=7)
+def _snapshot_stale_after() -> timedelta:
+    heartbeat = float(state.settings(read_only=True)["publish"]["heartbeat_seconds"])
+    return timedelta(seconds=2.5 * heartbeat) if heartbeat > 0 else timedelta(days=7)
 
 
 def _snapshot_timestamp(published_at: object) -> datetime | None:
@@ -465,7 +469,7 @@ def _snapshot_is_stale(published_at: object, now: datetime) -> bool:
     stamp = _snapshot_timestamp(published_at)
     if stamp is None:
         return True
-    return max(now - stamp, timedelta()) > _SNAPSHOT_STALE_AFTER
+    return max(now - stamp, timedelta()) > _snapshot_stale_after()
 
 
 def _snapshot_note(host: str, published_at: object, now: datetime) -> str:
@@ -481,7 +485,7 @@ def _snapshot_note(host: str, published_at: object, now: datetime) -> str:
     else:
         minutes = age.seconds // 60
         elapsed = f"{minutes} minute{'s' if minutes != 1 else ''}"
-    stale = "; stale" if age > _SNAPSHOT_STALE_AFTER else ""
+    stale = "; stale" if age > _snapshot_stale_after() else ""
     return f"{host}: published snapshot from {published_at} ({elapsed} old{stale})"
 
 
