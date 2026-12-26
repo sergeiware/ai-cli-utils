@@ -1,0 +1,1 @@
+- A launch or `ai update` that runs from a linked git worktree no longer makes that worktree the source of the shared `ai` install. The launch says that it skipped the update; set `[deploy] project_path` to install from a worktree on purpose.

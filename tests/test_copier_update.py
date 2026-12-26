@@ -2460,6 +2460,20 @@ _PR_REF = f"refs/heads/{_PR_BRANCH}"
 _PR_URL = "https://github.com/example/myproject/pull/12"
 _PR_REFUSAL = "worktree push refused: copier-update-tmp tracks refs/remotes/origin/main"
 _PR_LIST = ("pr", "list", "--head", _PR_BRANCH, "--state", "open", "--json", "number,url")
+_UPDATE_PR_LIST = (
+    "pr",
+    "list",
+    "--state",
+    "open",
+    "--base",
+    "main",
+    "--author",
+    "@me",
+    "--limit",
+    "1000",
+    "--json",
+    "number,headRefName,isCrossRepository,title,body",
+)
 
 
 @pytest.fixture
@@ -2475,6 +2489,7 @@ def run_with_pr_remote(tmp_path, monkeypatch):
     anchor_ref = "refs/backup/2026-01-01/copier-update/myproject-abcdef0"
 
     def run(cmd, *, cwd=None, **kwargs):
+        assert cmd[0] != "bd"
         if cmd[:2] == ["git", "ls-remote"]:
             assert cmd[2:] == [source, "HEAD"]
             return subprocess.CompletedProcess(cmd, 0, f"abcdef0{'a' * 33}\tHEAD\n", "")
@@ -2497,6 +2512,14 @@ def run_with_pr_remote(tmp_path, monkeypatch):
             if args == _PR_LIST:
                 rows = [{"number": 12, "url": _PR_URL}] if run.pr_open else []
                 return subprocess.CompletedProcess(cmd, int(run.error == "list"), json.dumps(rows), "")
+            if args == _UPDATE_PR_LIST:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(run.open_updates), "")
+            if args[:2] == ("pr", "close"):
+                assert run.pr_open and len(args) == 3
+                if run.error == "close":
+                    return subprocess.CompletedProcess(cmd, 1, "", "close temporarily refused")
+                run.open_updates = [row for row in run.open_updates if str(row["number"]) != args[2]]
+                return subprocess.CompletedProcess(cmd, 0, "", "")
             assert args[:2] == ("pr", "create")
             assert args[args.index("--head") + 1] == _PR_BRANCH
             assert args[args.index("--base") + 1] == "main"
@@ -2538,6 +2561,7 @@ def run_with_pr_remote(tmp_path, monkeypatch):
 
     run.branch_exists = False
     run.pr_open = False
+    run.open_updates = []
     run.error = None
     run.branch_rejection = "branch push rejected"
     run.archive_status = set()
@@ -2559,6 +2583,102 @@ def run_with_pr_remote(tmp_path, monkeypatch):
         patch("ai_cli.copier_update._file_recovery_issue") as issue,
     ):
         yield project, direct, run, calls, anchor, issue
+
+
+@pytest.mark.parametrize(
+    ("tasks", "expected"),
+    [
+        (None, []),
+        ({"Example/MyProject": "EXAMPLE-build"}, ["Beads: EXAMPLE-build"]),
+        ({"example/another": "EXAMPLE-build"}, []),
+    ],
+)
+def test_given_a_standing_task_per_repo_when_copier_opens_a_pr_then_only_that_repo_names_it(
+    run_with_pr_remote, tasks, expected
+):
+    project, _, _, calls, _, _ = run_with_pr_remote
+    config = {} if tasks is None else {"copier_update": {"pr_tasks": tasks}}
+    with patch("shutil.which", return_value="test-copier"):
+        code, output, err = run_cli(["ai", "copier-update", "-p", project.name], config=config)
+
+    assert code == 0, output + err
+    created = next(args for _, args in calls if args[:2] == ("pr", "create"))
+    lines = created[created.index("--body") + 1].splitlines()
+    assert [line for line in lines if line.startswith("Beads:")] == expected
+
+
+def test_given_multiple_task_ids_when_copier_updates_then_it_refuses_to_create_a_pr(run_with_pr_remote):
+    project, _, _, calls, _, _ = run_with_pr_remote
+    config = {"copier_update": {"pr_tasks": {"example/myproject": "EXAMPLE-one\nBeads: EXAMPLE-two"}}}
+    with patch("shutil.which", return_value="test-copier"):
+        code, output, err = run_cli(["ai", "copier-update", "-p", project.name], config=config)
+
+    assert code == EX_PARTIAL_MUTATION, output + err
+    assert "must be a single task ID" in output
+    assert not any(args[:2] == ("pr", "create") for _, args in calls)
+
+
+@pytest.mark.parametrize("first_error", [None, "create", "close"])
+def test_given_older_job_prs_when_copier_opens_a_replacement_then_only_those_prs_close(run_with_pr_remote, first_error):
+    project, _, remote, calls, _, _ = run_with_pr_remote
+    legacy = {
+        "number": 5,
+        "headRefName": "copier-update/1234567",
+        "isCrossRepository": False,
+        "title": "chore: copier update from project-template",
+        "body": "Update myproject from project-template at `1234567`.",
+    }
+    remote.open_updates = [
+        legacy,
+        {**legacy, "number": 6, "body": legacy["body"] + "\n\nBeads: EXAMPLE-build"},
+        {**legacy, "number": 7, "isCrossRepository": True},
+        {**legacy, "number": 8, "headRefName": "feature/1234567"},
+        {**legacy, "number": 9, "body": "A manually prepared change."},
+        {
+            **legacy,
+            "number": 12,
+            "headRefName": _PR_BRANCH,
+            "body": "Update myproject from project-template at `abcdef0`.",
+        },
+        {**legacy, "number": 13},
+    ]
+    with patch("shutil.which", return_value="test-copier"):
+        if first_error:
+            remote.error = first_error
+            code, output, err = run_cli(["ai", "copier-update", "-p", project.name])
+            assert code == EX_PARTIAL_MUTATION, output + err
+            assert [row["number"] for row in remote.open_updates] == [5, 6, 7, 8, 9, 12, 13]
+            calls.clear()
+            remote.error = None
+        code, output, err = run_cli(["ai", "copier-update", "-p", project.name])
+
+    assert code == 0, output + err
+    assert sum(args[:2] == ("pr", "create") for _, args in calls) == (0 if first_error == "close" else 1)
+    assert [args for _, args in calls if args[:2] == ("pr", "close")] == [
+        ("pr", "close", "5"),
+        ("pr", "close", "6"),
+    ]
+    assert [row["number"] for row in remote.open_updates] == [7, 8, 9, 12, 13]
+
+
+def test_given_a_reused_pr_from_another_author_when_copier_updates_then_older_job_prs_stay_open(run_with_pr_remote):
+    project, _, remote, calls, _, _ = run_with_pr_remote
+    remote.pr_open = True
+    remote.open_updates = [
+        {
+            "number": 5,
+            "headRefName": "copier-update/1234567",
+            "isCrossRepository": False,
+            "title": "chore: copier update from project-template",
+            "body": "Update myproject from project-template at `1234567`.",
+        },
+    ]
+    with patch("shutil.which", return_value="test-copier"):
+        code, output, err = run_cli(["ai", "copier-update", "-p", project.name])
+
+    assert code == 0, output + err
+    assert not any(args[:2] in {("pr", "create"), ("pr", "close")} for _, args in calls)
+    assert [row["number"] for row in remote.open_updates] == [5]
 
 
 def test_given_an_archived_consumer_when_running_copier_update_then_skips_it_before_delivery(run_with_pr_remote):
@@ -2656,7 +2776,7 @@ def test_given_main_push_refused_when_running_twice_then_opens_and_reuses_one_pr
     ]
     project_calls = [args for repo, args in calls if repo == project.name]
     assert [args[-1] for args in project_calls if args[0] == "push"] == ["HEAD:main", f"HEAD:{_PR_REF}"]
-    assert [args[:2] for args in project_calls if args[0] == "pr"] == [("pr", "list"), ("pr", "create")]
+    assert [args[:2] for args in project_calls if args[0] == "pr"] == [("pr", "list"), ("pr", "create"), ("pr", "list")]
     assert project_calls[-4][:2] == ("worktree", "remove")
     assert project_calls[-3] == ("branch", "-D", "copier-update-tmp")
 
@@ -2666,6 +2786,7 @@ def test_given_main_push_refused_when_running_twice_then_opens_and_reuses_one_pr
     assert [args for _, args in calls if args[0] in ("push", "ls-remote", "pr")] == [
         ("push", "origin", "HEAD:main"),
         _PR_LIST,
+        _UPDATE_PR_LIST,
     ]
     assert remote.pr_open
     anchor.assert_not_called()
@@ -2702,6 +2823,8 @@ def test_given_ssh_host_alias_origin_when_copier_update_runs_then_resolves_hostn
     assert [args[:2] for repo, args in calls if repo == project.name and args[0] == "pr"] == [
         ("pr", "list"),
         ("pr", "create"),
+        ("pr", "list"),
+        ("pr", "list"),
         ("pr", "list"),
     ]
     anchor.assert_not_called()
