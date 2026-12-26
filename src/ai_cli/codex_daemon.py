@@ -85,8 +85,10 @@ class Client:
                     continue
                 if "method" in frame:
                     self.events.put_nowait(frame)
-                elif (waiter := self._waiting.pop(frame.get("id"), None)) is not None and not waiter.done():
-                    waiter.set_result(frame)
+                elif isinstance(number := frame.get("id"), int):
+                    waiter = self._waiting.pop(number, None)
+                    if waiter is not None and not waiter.done():
+                        waiter.set_result(frame)
         finally:
             for waiter in self._waiting.values():
                 if not waiter.done():

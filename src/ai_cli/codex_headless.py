@@ -25,6 +25,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from . import codex_daemon, output
 from . import config as _config
@@ -233,7 +234,7 @@ def prove(result: Mapping, options: Options, cwd: str, target: str | None) -> di
         raise Fatal(f"the thread's sandbox is {kind}, not {options.sandbox}")
     if options.approval is not None and result.get("approvalPolicy") != options.approval:
         raise Fatal(f"the thread's approval policy is {result.get('approvalPolicy')}, not {options.approval}")
-    if kind == "workspaceWrite":
+    if isinstance(sandbox, dict) and kind == "workspaceWrite":
         _prove_workspace(sandbox, options.config, cwd)
     return thread
 
@@ -593,11 +594,11 @@ async def drive(session: Session, first_prompt: str | None) -> int:
     watched = {running, stopping} | ({reading} if reading else set())
     while not (running.done() or stopping.done()):
         done, _ = await asyncio.wait(watched, return_when=asyncio.FIRST_COMPLETED)
-        if reading in done:
+        if reading is not None and reading in done:
             watched.discard(reading)
             if reading.exception() is not None:
                 break
-    everything = [task for task in (running, stopping, reading, *tasks) if task is not None]
+    everything: list[asyncio.Task[Any]] = [task for task in (running, stopping, reading, *tasks) if task is not None]
     for task in everything:
         task.cancel()
     results = await asyncio.gather(*everything, return_exceptions=True)
