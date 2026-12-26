@@ -2076,7 +2076,20 @@ max_timeout_seconds = 60
 attempts = 2
 timeout_seconds = 60
 max_timeout_seconds = 120
+
+[retry.restart_transcript]
+timeout_seconds = 0.25
+growth = 1.0
+max_timeout_seconds = 0.25
+delay_seconds = 0.2
+max_delay_seconds = 0.2
+jitter = 0.0
+max_total_seconds = 2
 ```
+
+Restart checks and actions share the transcript ledger. If the transcript grows during
+a read, the retry policy controls how long they wait and how many reads they try. The
+total limits when another read can start. A read already in progress runs to completion.
 
 A key your file leaves out takes the shipped value
 ([src/ai_cli/data/retry.toml](src/ai_cli/data/retry.toml)). The template

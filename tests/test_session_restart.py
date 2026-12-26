@@ -1075,6 +1075,69 @@ def test_given_event_completion_when_restarting_then_emits_identity_without_poll
     world.listener.close.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("command", "keeps_growing"),
+    [(["-E", "-X"], False), (["-E", "-X"], True), (["-Y"], True)],
+)
+def test_given_large_checked_transcript_when_read_races_an_append_then_retries_from_ledger(
+    event_world, monkeypatch, command, keeps_growing
+):
+    world = event_world
+    monkeypatch.setenv("APPDATA", str(world.root / "config"))
+    config_file = Path(config.config_file_text())
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    config_file.write_text("[retry.restart_transcript]\nattempts = 3\ndelay_seconds = 0.125\n", encoding="utf-8")
+    padding = b'{"type":"progress","isSidechain":true,"content":"' + b"x" * 4096 + b'"}\n'
+    original_rows = world.transcript.read_bytes()
+    world.transcript.write_bytes(padding * (restart.TAIL_LIMIT // len(padding) + 1) + original_rows)
+    code, report, _ = world.cli("-Y", SESSION_ID)
+    assert (code, report["reason"]) == (0, "ready"), report
+    assert not world.signals
+
+    appended = b'{"type":"progress"}\n'
+    with world.transcript.open("ab") as output:
+        output.write(appended)
+    open_path = Path.open
+    changed = []
+    read_sizes = []
+
+    def open_transcript(path, mode="r", *args, **kwargs):
+        source = open_path(path, mode, *args, **kwargs)
+        if path == world.transcript and mode == "rb":
+            read = source.read
+            first_read = True
+
+            def read_with_append(size=-1):
+                nonlocal first_read
+                data = read(size)
+                read_sizes.append(len(data))
+                if first_read and (keeps_growing or not changed):
+                    with open_path(path, "ab") as output:
+                        output.write(appended)
+                    changed.append(1)
+                first_read = False
+                return data
+
+            source.read = read_with_append
+        return source
+
+    monkeypatch.setattr(Path, "open", open_transcript)
+    wait = Mock()
+    monkeypatch.setattr(restart, "time", _ModuleView(time, sleep=wait))
+
+    code, report, _ = world.cli(*command, SESSION_ID)
+
+    if keeps_growing:
+        assert code == 1 and not world.signals
+        assert "transcript kept changing" in report["detail"]
+        assert len(changed) == 3 and wait.call_args_list == [((0.125,), {})] * 2
+    else:
+        assert (code, report["reason"]) == (0, "started"), report
+        assert world.signals == [(101, signal.SIGTERM)]
+        assert len(changed) == 1 and wait.call_args_list == [((0.125,), {})]
+    assert sum(read_sizes) < len(original_rows) + 20 * len(appended)
+
+
 @pytest.mark.parametrize("change", ["none", "dead", "birth", "ancestry", "supervisor"])
 def test_given_authenticated_receipt_when_identity_changes_during_exec_wait_then_bookkeeping_matches_verification(
     event_world, monkeypatch, change
@@ -3356,7 +3419,7 @@ def test_given_ac_k_3_compacted_transcript_when_read_skipped_then_settle_interva
     else:
         assert code == 1 and report["reason"] == "context"
         assert world.ticks[0] == 4 and not world.signals
-        assert "transcript was unreadable on the last pass" in report["detail"]
+        assert "transcript changed during the last read" in report["detail"]
 
 
 @pytest.mark.parametrize("queued", [False, True])
@@ -3364,6 +3427,7 @@ def test_given_ac_k_4_unreadable_transcript_when_deadline_passes_then_timeout_na
     pre_step_world, transcript_race, queued
 ):
     world = pre_step_world
+    transcript_race.failure = "unreadable"
     world.on_tick = lambda: None
     state, exit_code = ("QUEUED", 2) if queued else ("STARTED", 0)
     world.outcome = {"state": state, "submitted": True, "landing": "queued"}
@@ -3392,10 +3456,11 @@ def test_given_ac_k_4_skipped_read_when_last_pass_readable_then_timeout_omits_un
 
 
 @pytest.mark.parametrize("read_number", [1, 2, 3])
-def test_given_ac_k_5_transcript_races_when_read_before_injection_then_refuses_immediately(
+def test_given_ac_k_5_unreadable_transcript_when_read_before_injection_then_refuses_immediately(
     pre_step_world, transcript_race, read_number
 ):
     world = pre_step_world
+    transcript_race.failure = "unreadable"
     transcript_race.when = lambda: transcript_race.reads == read_number
     code, report, _ = world.cli("-X", SESSION_ID)
     assert code == 1 and report["reason"] == "background-work"
@@ -3404,10 +3469,11 @@ def test_given_ac_k_5_transcript_races_when_read_before_injection_then_refuses_i
     assert not world.injected and not world.signals and world.ticks[0] == 0
 
 
-def test_given_ac_k_5_transcript_races_when_final_assessment_reads_then_refuses_immediately(
+def test_given_ac_k_5_unreadable_transcript_when_final_assessment_reads_then_refuses_immediately(
     pre_step_world, transcript_race, monkeypatch
 ):
     world = pre_step_world
+    transcript_race.failure = "unreadable"
     transcript_race.when = lambda: False
     assess = restart.assess
 
@@ -3534,7 +3600,7 @@ def test_given_ac_l_4_finished_launch_when_no_compaction_then_timeout_describes_
     assert code == 1 and report["reason"] == "context"
     detail = "injection outcome: STARTED (exit 0); compaction wait timed out"
     if unreadable:
-        detail += "; transcript was unreadable on the last pass"
+        detail += "; transcript changed during the last read"
     assert report["detail"] == detail
     assert world.ticks[0] == 3 and not world.signals
     assert world.injected == [["inject", "%1", "/save-state"]]
@@ -3549,12 +3615,12 @@ def test_given_ac_l_5_unfinished_launch_when_read_before_injection_then_refuses_
     transcript_tail = restart.transcript_tail
     reads = 0
 
-    def read(path, since=None):
+    def read(path, since=None, **options):
         nonlocal reads
         reads += 1
         if reads == read_number:
             background_launch.start()
-        return transcript_tail(path, since)
+        return transcript_tail(path, since, **options)
 
     monkeypatch.setattr(restart, "transcript_tail", read)
     code, report, _ = world.cli("-X", SESSION_ID)

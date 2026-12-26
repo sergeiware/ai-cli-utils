@@ -39,7 +39,7 @@ from typing import TypeGuard
 import portalocker
 import psutil
 
-from . import config, health_pacing, session_health, session_run_state, tmux_binary
+from . import config, health_pacing, retry, session_health, session_run_state, tmux_binary
 from ._claude_registration import (
     CLAUDE_DIGEST_SCHEME,
     RegistrationIdentities,
@@ -328,6 +328,10 @@ class _UnreadableTranscript(Refusal):
     """Transcript evidence is unavailable, rather than positive background work."""
 
 
+class _ChangingTranscript(_UnreadableTranscript):
+    pass
+
+
 class _UnfinishedBackgroundLaunch(Refusal):
     """A transcript launch has no matching completion yet."""
 
@@ -438,9 +442,27 @@ def _launch_floor(record: dict) -> float | None:
         return None
 
 
-def record_tail(record: dict, **options) -> list[dict]:
-    """``transcript_tail`` for a registry record, ignoring background launches older than its live process."""
-    return transcript_tail(transcript_path(record), _launch_floor(record), **options)
+def record_tail(record: dict, *, path: Path | None = None, retry_changes: bool = True) -> list[dict]:
+    path = transcript_path(record) if path is None else path
+    since = _launch_floor(record)
+    retention_days = _health_settings(config.load_config(read_only=True))["ledger_retention_days"]
+
+    def read(_attempt: retry.Attempt | None = None) -> list[dict]:
+        return transcript_tail(path, since, incremental=True, retention_days=retention_days)
+
+    if not retry_changes:
+        return read()
+    try:
+        return retry.run(
+            "restart_transcript",
+            read,
+            transient=lambda exc: isinstance(exc, _ChangingTranscript),
+            sleep=time.sleep,
+        )
+    except retry.RetryExhaustedError as exc:
+        raise _ChangingTranscript(
+            "background-work", f"transcript kept changing during reads ({exc.attempts} attempts)"
+        ) from exc
 
 
 def transcript_tail(
@@ -490,6 +512,8 @@ def transcript_tail(
                     while remaining:
                         chunk = source.read(min(CHUNK_SIZE, remaining))
                         if not chunk:
+                            if os.fstat(source.fileno()).st_size != before.st_size:
+                                raise _ChangingTranscript("background-work", "transcript changed during read")
                             raise ValueError("short transcript read")
                         remaining -= len(chunk)
                         lines = (pending + chunk).split(b"\n")
@@ -539,12 +563,13 @@ def transcript_tail(
                                 while tail_size > TAIL_LIMIT and tail:
                                     tail_size -= tail.popleft()[1]
                     after = os.fstat(source.fileno())
+                    changed = (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
                     if (
                         incremental
                         and last_line is not None
                         and seen
                         and (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
-                        and after.st_size >= before.st_size
+                        and (not changed or after.st_size > before.st_size)
                     ):
                         _ledger_save(
                             path,
@@ -557,12 +582,10 @@ def transcript_tail(
                             since,
                             skipped,
                         )
-                    if (
-                        pending
-                        or not seen
-                        or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
-                    ):
-                        raise ValueError("incomplete or changing transcript")
+                    if changed:
+                        raise _ChangingTranscript("background-work", "transcript changed during read")
+                    if pending or not seen:
+                        raise ValueError("incomplete transcript")
                 if tasks.execute("SELECT 1 FROM tasks WHERE launched = 1 AND completed = 0 LIMIT 1").fetchone():
                     raise _UnfinishedBackgroundLaunch("background-work", "unfinished background launch")
         result = _TranscriptTail(row for row, _ in tail)
@@ -713,9 +736,9 @@ def context_pre_step(
 
     # Capability probes can take time; repeat the idle/background checks after them.
     current = fresh()
-    idle_gate(current, transcript_tail(path, _launch_floor(current)), settings)
+    idle_gate(current, record_tail(current, path=path), settings)
     descendants_gate(current["pid"], Path(current["cwd"]), current.get("name"))
-    rows = transcript_tail(path, _launch_floor(current))
+    rows = record_tail(current, path=path)
     idle_gate(_fresh(record_path, record), rows, settings)
     check_lock()
     before = boundaries(rows)
@@ -730,7 +753,11 @@ def context_pre_step(
         current = fresh(require_idle=False)
         last_pass_detail = ""
         try:
-            rows = transcript_tail(path, _launch_floor(current))
+            rows = record_tail(current, path=path, retry_changes=False)
+        except _ChangingTranscript:
+            rows = None
+            idle_since = None
+            last_pass_detail = "; transcript changed during the last read"
         except _UnreadableTranscript:
             rows = None
             idle_since = None
@@ -2604,11 +2631,7 @@ def _check(record: dict, settings: dict, commands: dict) -> dict:
     rows: list[dict] = []
     unreadable: Refusal | None = None
     try:
-        rows = record_tail(
-            record,
-            incremental=True,
-            retention_days=_health_settings(config.load_config())["ledger_retention_days"],
-        )
+        rows = record_tail(record)
     except Refusal as exc:
         unreadable = exc
 
@@ -2659,6 +2682,7 @@ def _check(record: dict, settings: dict, commands: dict) -> dict:
     passed = all(value == "PASS" for value in gates.values())
     return _report(
         "ready" if passed else "refused",
+        detail=unreadable.detail if isinstance(unreadable, _ChangingTranscript) else "",
         gates=gates,
         triggers=trigger_verdicts(record, commands),
         skipped_rows=getattr(rows, "skipped", 0),
