@@ -48,6 +48,8 @@ generation and the restart path see the same process as with the terminal UI. Th
 2. Passes the directory, model, sandbox, approval policy and configuration, and reads the
    effective values back from the answer. If the thread, the directory, the sandbox or the
    approval policy differs, it stops before any turn.
+   The policy gateway of an attached launch is not used here: it guards a private app-server, and
+   a headless session has none.
 3. Confirms the slot with the exact thread id, through a child process that runs the same
    confirm action as the `SessionStart` hook. The slot is `live-only` until the first turn has
    finished, because Codex saves the rollout then; the driver confirms it a second time with the

@@ -8,12 +8,20 @@ from __future__ import annotations
 
 import json
 import os
+import select
+import shutil
+import signal
 import subprocess
+import sys
+import time
 import tomllib
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
+
+if os.name == "posix":
+    import pty
 
 from ai_cli import codex_session, config, launch_permissions
 from ai_cli.session_launch import terminal as launch_terminal
@@ -99,6 +107,291 @@ def test_given_publisher_attach_when_launching_a_fresh_thread_then_no_resume_and
     assert "resume" not in command and UNLOCKED not in command
 
 
+@pytest.mark.skipif(shutil.which("codex") is None, reason="requires the Codex CLI")
+@pytest.mark.parametrize(
+    ("sandbox", "extra", "expected"),
+    [
+        (False, [], "danger-full-access"),
+        (True, [], "workspace-write"),
+        (True, ["--sandbox", "read-only"], "read-only"),
+    ],
+    ids=["unrestricted", "sandboxed-with-scoped-root", "explicit-read-only"],
+)
+def test_given_fresh_remote_thread_when_launched_then_first_turn_uses_selected_policy(
+    launched, tmp_path, monkeypatch, sandbox, extra, expected
+):
+    """Exercise the real TUI-to-server boundary, not just the assembled argument list."""
+    shared_root = tmp_path / "shared-state"
+    shared_root.mkdir()
+    monkeypatch.setattr(
+        launch_permissions,
+        "codex_workspace_config",
+        lambda *_: [
+            "-c",
+            f"sandbox_workspace_write.writable_roots={json.dumps([str(shared_root)])}",
+            "-c",
+            "sandbox_workspace_write.network_access=false",
+        ],
+    )
+    command, server_config = launched(attach=REMOTE, thread="new", sandbox=sandbox, extra=extra)
+    home = tmp_path / "codex-home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    (home / "config.toml").write_text(
+        'model = "gpt-5"\nmodel_provider = "mock"\nweb_search = "disabled"\n'
+        'sandbox_mode = "workspace-write"\napproval_policy = "on-request"\n'
+        '[model_providers.mock]\nname = "mock"\nbase_url = "http://127.0.0.1:9/v1"\n'
+        'wire_api = "responses"\nrequires_openai_auth = false\n'
+        f'[projects.{json.dumps(str(workspace))}]\ntrust_level = "trusted"\n',
+        encoding="utf-8",
+    )
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "CODEX_HOME": str(home), "TERM": "xterm"}
+    sock_dir = tmp_path / "gw"
+    sock_dir.mkdir(mode=0o700)
+    socket = sock_dir / "server.sock"
+    command[command.index("hooks=1")] = 'web_search="disabled"'
+    command[command.index(REMOTE[1])] = f"unix://{socket}"
+    trampoline = (
+        "import json, os, subprocess, sys, time; "
+        "from pathlib import Path; "
+        "from ai_cli.codex_control import identity; "
+        "from ai_cli.codex_policy_gateway import gateway_command; "
+        "sock, server_cfg, tui_cmd = Path(sys.argv[1]), json.loads(sys.argv[2]), json.loads(sys.argv[3]); "
+        "gw = subprocess.Popen("
+        "gateway_command(str(sock), identity(os.getpid()), ['codex', *server_cfg, 'app-server', '--listen', 'stdio://']), "
+        "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+        "deadline = time.monotonic() + 20\n"
+        "while not sock.exists() and gw.poll() is None and time.monotonic() < deadline: time.sleep(0.05)\n"
+        "assert sock.exists(), 'gateway socket did not start'\n"
+        "os.execvp(tui_cmd[0], tui_cmd)"
+    )
+    terminal = None
+    leader = None
+    try:
+        leader, follower = pty.openpty()
+        try:
+            terminal = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    trampoline,
+                    str(socket),
+                    json.dumps(server_config),
+                    json.dumps([*command, "--no-alt-screen", "test prompt"]),
+                ],
+                cwd=workspace,
+                env=env,
+                stdin=follower,
+                stdout=follower,
+                stderr=follower,
+                start_new_session=True,
+            )
+        finally:
+            os.close(follower)
+        deadline = time.monotonic() + 30
+        contexts = []
+        while time.monotonic() < deadline and terminal.poll() is None:
+            if select.select([leader], [], [], 0.1)[0]:
+                try:
+                    output = os.read(leader, 65536)
+                except OSError:
+                    break
+                if b"\x1b[6n" in output:
+                    os.write(leader, b"\x1b[1;1R")
+            for path in (home / "sessions").rglob("rollout-*.jsonl"):
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    try:
+                        row = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if row.get("type") == "turn_context":
+                        contexts.append(row["payload"])
+            if contexts:
+                break
+        assert contexts, "test TUI did not persist its first turn"
+        policy = contexts[-1]["sandbox_policy"]
+        assert policy["type"] == expected
+        if expected == "workspace-write":
+            assert str(shared_root) in policy["writable_roots"]
+            assert policy["network_access"] is False
+        elif expected == "danger-full-access":
+            assert contexts[-1]["approval_policy"] == "never"
+        if sandbox:
+            assert contexts[-1]["approval_policy"] == "on-request"
+    finally:
+        if terminal is not None and terminal.poll() is None:
+            os.killpg(terminal.pid, signal.SIGTERM)
+            try:
+                terminal.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                os.killpg(terminal.pid, signal.SIGKILL)
+                terminal.wait(timeout=3)
+        if leader is not None:
+            os.close(leader)
+
+
+@pytest.mark.skipif(shutil.which("codex") is None, reason="requires the Codex CLI")
+@pytest.mark.parametrize(
+    ("attached", "sandbox", "extra", "expected"),
+    [
+        (True, False, [], "danger-full-access"),
+        (True, True, [], "workspace-write"),
+        (True, True, ["--sandbox", "read-only"], "read-only"),
+        (True, True, ["-c", 'sandbox_mode="read-only"'], "read-only"),
+        (False, True, [], "workspace-write"),
+    ],
+    ids=[
+        "unrestricted-control",
+        "sandboxed-launch",
+        "explicit-read-only",
+        "config-read-only",
+        "standalone-sandboxed-control",
+    ],
+)
+def test_given_resumed_thread_when_launched_then_turn_uses_selected_policy(
+    launched, tmp_path, attached, sandbox, extra, expected
+):
+    """A previously unrestricted thread must obey a later launch's selected policy."""
+    home, workspace, socket = tmp_path / "home", tmp_path / "workspace", tmp_path / "server.sock"
+    home.mkdir()
+    workspace.mkdir()
+    (home / "config.toml").write_text(
+        'model = "gpt-5"\nmodel_provider = "mock"\nweb_search = "disabled"\n'
+        '[model_providers.mock]\nname = "mock"\nbase_url = "http://127.0.0.1:9/v1"\n'
+        'wire_api = "responses"\nrequires_openai_auth = false\n'
+        f'[projects.{json.dumps(str(workspace))}]\ntrust_level = "trusted"\n',
+        encoding="utf-8",
+    )
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "CODEX_HOME": str(home), "TERM": "xterm"}
+    processes = []
+    leaders = []
+
+    def stop(process):
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=3)
+
+    def server(config):
+        if socket.exists():
+            socket.unlink()
+        process = subprocess.Popen(
+            ["codex", *config, "app-server", "--listen", f"unix://{socket}"],
+            cwd=workspace,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        processes.append(process)
+        deadline = time.monotonic() + 20
+        while not socket.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert socket.exists(), "test app-server did not start"
+        return process
+
+    def rollout():
+        rows = []
+        for path in (home / "sessions").rglob("rollout-*.jsonl"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+        return rows
+
+    def terminal(args, previous):
+        leader, follower = pty.openpty()
+        leaders.append(leader)
+        try:
+            process = subprocess.Popen(
+                args,
+                cwd=workspace,
+                env=env,
+                stdin=follower,
+                stdout=follower,
+                stderr=follower,
+                start_new_session=True,
+            )
+        finally:
+            os.close(follower)
+        processes.append(process)
+        deadline = time.monotonic() + 30
+        output_tail = bytearray()
+        while time.monotonic() < deadline and process.poll() is None:
+            if select.select([leader], [], [], 0.1)[0]:
+                try:
+                    output = os.read(leader, 65536)
+                except OSError:
+                    break
+                output_tail.extend(output)
+                del output_tail[:-4096]
+                if b"\x1b[6n" in output:
+                    os.write(leader, b"\x1b[1;1R")
+            contexts = [row["payload"] for row in rollout() if row.get("type") == "turn_context"]
+            if len(contexts) > previous:
+                return process, contexts
+        pytest.fail(f"test TUI did not persist the expected turn: {output_tail.decode(errors='replace')!r}")
+
+    try:
+        initial_server = server(["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"'])
+        initial_tui, first = terminal(
+            ["codex", UNLOCKED, "--remote", f"unix://{socket}", "--no-alt-screen", "first"], 0
+        )
+        assert first[-1]["sandbox_policy"]["type"] == "danger-full-access"
+        thread = next(row["payload"]["id"] for row in rollout() if row.get("type") == "session_meta")
+        stop(initial_tui)
+        stop(initial_server)
+        command, server_config = launched(
+            attach=REMOTE if attached else None, thread=thread, sandbox=sandbox, extra=extra
+        )
+        command[command.index("hooks=1")] = 'web_search="disabled"'
+        if attached:
+            gw_dir = tmp_path / "gw"
+            gw_dir.mkdir(mode=0o700, exist_ok=True)
+            gw_socket = gw_dir / "gateway.sock"
+            command[command.index(REMOTE[1])] = f"unix://{gw_socket}"
+            trampoline = (
+                "import json, os, subprocess, sys, time; "
+                "from pathlib import Path; "
+                "from ai_cli.codex_control import identity; "
+                "from ai_cli.codex_policy_gateway import gateway_command; "
+                "sock, server_cfg, tui_cmd = Path(sys.argv[1]), json.loads(sys.argv[2]), json.loads(sys.argv[3]); "
+                "gw = subprocess.Popen("
+                "gateway_command(str(sock), identity(os.getpid()), ['codex', *server_cfg, 'app-server', '--listen', 'stdio://']), "
+                "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+                "deadline = time.monotonic() + 20\n"
+                "while not sock.exists() and gw.poll() is None and time.monotonic() < deadline: time.sleep(0.05)\n"
+                "assert sock.exists(), 'gateway socket did not start'\n"
+                "os.execvp(tui_cmd[0], tui_cmd)"
+            )
+            _, resumed = terminal(
+                [
+                    sys.executable,
+                    "-c",
+                    trampoline,
+                    str(gw_socket),
+                    json.dumps(server_config),
+                    json.dumps([*command, "--no-alt-screen", "second"]),
+                ],
+                len(first),
+            )
+        else:
+            command.remove("--no-daemon")
+            _, resumed = terminal([*command, "--no-alt-screen", "second"], len(first))
+        assert resumed[-1]["sandbox_policy"]["type"] == expected
+    finally:
+        for process in reversed(processes):
+            stop(process)
+        for leader in leaders:
+            os.close(leader)
+
+
 @pytest.mark.parametrize("route", ["standalone", "publisher", "bare"])
 def test_given_configured_sandbox_when_launching_then_only_scoped_roots_and_session_identity_are_passed(
     launched, monkeypatch, tmp_path, route
@@ -151,3 +444,17 @@ def test_given_broad_configured_root_when_launching_bare_then_refuses(monkeypatc
 
     with pytest.raises(launch_permissions.LaunchPermissionError, match="must exclude home and its ancestors"):
         _bare_engine_command("cx", "test-session", tmp_path, None, "-s", [], sandbox=True)
+
+
+def test_given_per_host_policy_gateway_switch_when_resolved_then_host_overrides_global():
+    cfg = {
+        "machine": {"host_id": "box-a"},
+        "codex": {"policy_gateway": True, "hosts": {"box-a": {"policy_gateway": False}}},
+    }
+    assert launch_permissions.codex_policy_gateway_enabled(cfg) is False
+    cfg_other = {
+        "machine": {"host_id": "box-b"},
+        "codex": {"policy_gateway": True, "hosts": {"box-a": {"policy_gateway": False}}},
+    }
+    assert launch_permissions.codex_policy_gateway_enabled(cfg_other) is True
+    assert launch_permissions.codex_policy_gateway_enabled({"machine": {"host_id": "box-b"}}) is True

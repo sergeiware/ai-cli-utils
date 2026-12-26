@@ -59,6 +59,7 @@ from . import detached as _detached_launch
 from . import engine_command as _engine_command
 from . import identity as _session_identity
 from . import migration as _launch_migration
+from . import recorded_repo as _recorded_repo
 from . import remote as _remote_launch
 from . import reuse_gate as _reuse_gate
 from . import slug_gate as _slug_gate
@@ -239,18 +240,6 @@ def _relaunch_argv(name: str, session_name: str) -> list[str]:
         argv[len(argv) - 1 - argv[::-1].index(name)] = session_name
         return argv
     return [*argv, session_name]
-
-
-def _holds_canonical_record(session_name: str) -> bool:
-    """Whether this machine's session registry holds a non-probe record for ``session_name``."""
-    try:
-        sessions = _session_registry.load_registry()["sessions"]
-    except Exception:
-        return False
-    return any(
-        record.get("kind") == "local" and record.get("name") == session_name and not record.get("probe")
-        for record in sessions
-    )
 
 
 def _track_launch(
@@ -2670,6 +2659,9 @@ def _do_session_launch(
     # engine runs fine without a project environment, and making a launch depend
     # on it is a regression that was already fixed once. So this
     # auto-installs when it can and otherwise prints remediation and continues.
+    if resume and name and replay_recipe is None and not (remote or project or project_prefix_override):
+        _recorded_repo.enter_recorded_repo(name, reporter)
+
     if not no_direnv:
         _terminal._preflight_direnv(
             config=config,
@@ -3156,7 +3148,7 @@ def _do_session_launch(
         split=split,
     ):
         return
-    if probe and _holds_canonical_record(session_id):
+    if probe and _recorded_repo.holds_canonical_record(session_id):
         reporter.error(
             "session",
             f"{session_id} is the title of a canonical session this machine records, and a "
