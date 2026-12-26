@@ -5,6 +5,8 @@ import json
 import os
 import socket
 import sys
+import tempfile
+from pathlib import Path
 
 import pytest
 from tornado.netutil import Resolver
@@ -17,6 +19,12 @@ pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
     reason="Codex policy gateway uses Unix domain socket peer credentials (POSIX only)",
 )
+
+
+@pytest.fixture
+def tmp_path():
+    with tempfile.TemporaryDirectory(prefix="cgw-", dir="/tmp") as td:
+        yield Path(td)
 
 
 async def _connect(path, route=""):
