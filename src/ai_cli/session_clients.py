@@ -37,6 +37,7 @@ from urllib.parse import urlparse
 from urllib.request import url2pathname
 from uuid import UUID
 
+from . import agy_records
 from .atomic_file import replace_file
 from .cc_migrate import RECORD_NAME_KEYS, cc_project_dir
 
@@ -338,6 +339,13 @@ class Adapter:
         if broken:
             raise ValueError(f"{self.client} record {broken[0].path} is not readable: {broken[0].problem}")
         return list(dict.fromkeys(record.path for record in records))
+
+    def index_entries(self, worktree: Path) -> dict | None:
+        """Entries of a shared index that record ``worktree``'s session, for a client that keeps one."""
+        return None
+
+    def remove_index_entries(self, worktree: Path, saved: dict) -> None:
+        raise NotImplementedError
 
     def rename(self, record: Record, old_title: str, new_title: str, new_worktree: Path | None) -> RenameResult:
         raise NotImplementedError
@@ -921,15 +929,54 @@ class Antigravity(Adapter):
         if worktree is None:
             return Probe(UNKNOWN, "Antigravity identifies conversations by worktree path")
         probe = super().probe_transcript(worktree, title)
-        if probe.state == ABSENT:
+        if probe.state == ABSENT and worktree.resolve() not in self._removed:
             return Probe(UNKNOWN, "Antigravity store cannot prove conversation absence")
         return probe
 
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._removed: set[Path] = set()
+
+    def _conversation_ids(self, worktree: Path) -> list[str]:
+        """The conversations of ``worktree`` alone; ``ValueError`` when one also belongs elsewhere."""
+        if not self.store_root().is_dir():
+            return []
+        target = worktree.resolve()
+        records = self.records_for(worktree)
+        ids = sorted({record.session_id for record in records if record.session_id})
+        for record in self.all_records():
+            if record.session_id in ids and record.cwd is not None and Path(record.cwd).resolve() != target:
+                raise ValueError(f"conversation {record.session_id} also belongs to {record.cwd}")
+        return ids
+
     def transcript_paths(self, worktree: Path | None, title: str) -> list[Path]:
-        """Nothing this tool can remove: Antigravity keeps a conversation as rows of its own database."""
-        if worktree is not None and self.store_root().is_dir() and self.records_for(worktree):
-            raise ValueError("remove the Antigravity conversation from Antigravity")
-        return []
+        """The data files of the worktree's conversations; their index rows are ``index_entries``."""
+        if worktree is None:
+            return []
+        paths: list[Path] = []
+        for cid in self._conversation_ids(worktree):
+            data = self.conversations_dir() / f"{cid}.db"
+            found = [data, data.with_name(f"{data.name}-wal"), data.with_name(f"{data.name}-shm")]
+            found.append(self.store_root() / "brain" / cid)
+            found.extend(sorted((self.store_root() / "annotations").glob(f"{cid}*")))
+            paths.extend(path for path in found if path.exists())
+        return paths
+
+    def index_entries(self, worktree: Path) -> dict | None:
+        ids = self._conversation_ids(worktree)
+        if not ids:
+            return None
+        try:
+            return agy_records.export(self.store_root(), ids)
+        except sqlite3.Error as exc:
+            raise OSError(f"Antigravity index could not be read: {exc}") from exc
+
+    def remove_index_entries(self, worktree: Path, saved: dict) -> None:
+        try:
+            agy_records.remove(saved)
+        except sqlite3.Error as exc:
+            raise OSError(f"Antigravity index could not be changed: {exc}") from exc
+        self._removed.add(worktree.resolve())
 
     def rename(self, record: Record, old_title: str, new_title: str, new_worktree: Path | None) -> RenameResult:
         raise ValueError("rename the Antigravity conversation from Antigravity")
