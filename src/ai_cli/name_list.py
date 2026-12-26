@@ -67,6 +67,16 @@ DEFAULT_POLICY: dict = {
         ),
         "digest": "sha256:726e46254f2ed03f1ffb5d941dae3bc67c35123941c29becd02d48d0caa2a671",
         "members": ["names-0.3.0/names/dist.male.first", "names-0.3.0/names/dist.female.first"],
+        "extra_sources": [
+            {
+                "url": "https://registry.npmjs.org/human-names/-/human-names-1.0.13.tgz",
+                "digest": "sha256:90564bab5a051907a7a5d2b310fe28b2cab4cc829bcd39fae1f80d0b049865f7",
+                "members": [
+                    "package/data/female-human-names-en.json",
+                    "package/data/male-human-names-en.json",
+                ],
+            }
+        ],
     },
     "confusable": {
         "words_url": "https://registry.npmjs.org/dictionary-en/-/dictionary-en-4.0.0.tgz",
@@ -75,8 +85,72 @@ DEFAULT_POLICY: dict = {
         ),
         "words_member": "package/index.dic",
         "max_edit_distance": 1,
-        "extra_words": [],
-        "keep_names": [],
+        "extra_words": [
+            "bash",
+            "code",
+            "cruz",
+            "curl",
+            "deja",
+            "diff",
+            "disk",
+            "dock",
+            "file",
+            "fork",
+            "grep",
+            "helm",
+            "host",
+            "http",
+            "java",
+            "kill",
+            "kube",
+            "lint",
+            "load",
+            "lock",
+            "logs",
+            "make",
+            "mock",
+            "nada",
+            "node",
+            "null",
+            "pack",
+            "path",
+            "perl",
+            "ping",
+            "pipe",
+            "plan",
+            "port",
+            "pull",
+            "push",
+            "reed",
+            "reid",
+            "repo",
+            "rest",
+            "root",
+            "ruby",
+            "rust",
+            "scan",
+            "scot",
+            "seed",
+            "ship",
+            "skye",
+            "sync",
+            "task",
+            "test",
+            "tmux",
+            "toml",
+            "tory",
+            "tree",
+            "type",
+            "unit",
+            "user",
+            "venv",
+            "wait",
+            "warn",
+            "work",
+            "yaml",
+            "zero",
+        ],
+        "keep_names": ["brad", "clay", "john", "josh", "lily"],
     },
 }
 
@@ -146,8 +220,22 @@ def read_member(archive: bytes, member: str, url: str) -> bytes:
 
 
 def parse_names(text: str) -> set[str]:
-    """First names from one census-format file: the first field of each line, lowercased, letters only."""
+    """First names from a census-format text file or a JSON array of name strings."""
     names: set[str] = set()
+    stripped = text.lstrip()
+    if stripped.startswith("["):
+        try:
+            entries = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise NameListError(f"invalid JSON name list: {exc}; nothing was written") from exc
+        if not isinstance(entries, list):
+            raise NameListError("JSON name list must be an array; nothing was written")
+        for entry in entries:
+            if isinstance(entry, str):
+                candidate = entry.strip().lower()
+                if _NAME_RE.fullmatch(candidate):
+                    names.add(candidate)
+        return names
     for line in text.splitlines():
         fields = line.split()
         if fields:
@@ -217,14 +305,23 @@ def generate(
     fetch = fetch or download
     source = policy["source"]
     confusable = policy["confusable"]
+    extra_sources = list(source.get("extra_sources") or [])
     source_bytes = fetch(source["url"])
     verify(source_bytes, source["digest"], source["url"])
+    extra_downloads: list[tuple[dict, bytes]] = []
+    for extra in extra_sources:
+        extra_bytes = fetch(extra["url"])
+        verify(extra_bytes, extra["digest"], extra["url"])
+        extra_downloads.append((extra, extra_bytes))
     words_bytes = fetch(confusable["words_url"])
     verify(words_bytes, confusable["words_digest"], confusable["words_url"])
 
     names: set[str] = set()
     for member in source["members"]:
-        names |= parse_names(read_member(source_bytes, member, source["url"]).decode("ascii"))
+        names |= parse_names(read_member(source_bytes, member, source["url"]).decode("utf-8"))
+    for extra, extra_bytes in extra_downloads:
+        for member in extra["members"]:
+            names |= parse_names(read_member(extra_bytes, member, extra["url"]).decode("utf-8"))
     words = parse_common_words(read_member(words_bytes, confusable["words_member"], confusable["words_url"]).decode())
     kept = filter_names(names, words, policy, read_non_names() if non_names is None else non_names)
 
@@ -245,6 +342,8 @@ def generate(
         "generated_at": stamp,
         "writer": f"ai-cli-utils {__version__}",
     }
+    if extra_sources:
+        record["extra_sources"] = [{"url": extra["url"], "digest": extra["digest"]} for extra in extra_sources]
     return Generation(names=kept, record=record)
 
 

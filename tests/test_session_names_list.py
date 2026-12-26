@@ -235,3 +235,41 @@ def test_given_a_fleet_policy_file_when_snapshotted_then_only_per_machine_tables
     config = {"limits": {"min_name_length": 3}, "denylist": [], "hosts": {"box": {"enabled": True}}, "defaults": {}}
 
     assert name_list.fleet_policy(config) == {"limits": {"min_name_length": 3}, "denylist": []}
+
+
+def test_given_extra_json_sources_when_generated_then_names_merge_and_deduplicate(artifacts):
+    policy, fetch, _ = artifacts
+    extra_url = "https://example.com/extra-names.tgz"
+    extra_member = "package/data/extra.json"
+    extra_archive = _tarball({extra_member: json.dumps(["Arlo", "Finn", "Ada", "Cy", "Robert", "123"])})
+    policy["source"]["extra_sources"] = [
+        {"url": extra_url, "digest": _sha256(extra_archive), "members": [extra_member]}
+    ]
+
+    def fetch_all(url: str) -> bytes:
+        return extra_archive if url == extra_url else fetch(url)
+
+    generation = name_list.generate(policy, fetch=fetch_all, non_names={"bob"})
+
+    assert "arlo" in generation.names
+    assert "finn" in generation.names
+    assert "ada" in generation.names
+    assert "cy" not in generation.names
+    assert "robert" not in generation.names
+    assert generation.record["extra_sources"] == [{"url": extra_url, "digest": _sha256(extra_archive)}]
+
+
+def test_given_tampered_extra_source_when_generated_then_digest_mismatch_raises(artifacts):
+    policy, fetch, _ = artifacts
+    extra_url = "https://example.com/extra-names.tgz"
+    extra_member = "package/data/extra.json"
+    extra_archive = _tarball({extra_member: json.dumps(["Arlo"])})
+    policy["source"]["extra_sources"] = [
+        {"url": extra_url, "digest": _sha256(extra_archive), "members": [extra_member]}
+    ]
+
+    def fetch_tampered(url: str) -> bytes:
+        return extra_archive + b"x" if url == extra_url else fetch(url)
+
+    with pytest.raises(name_list.NameListError, match="digest mismatch"):
+        name_list.generate(policy, fetch=fetch_tampered, non_names=set())

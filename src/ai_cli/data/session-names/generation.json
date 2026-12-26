@@ -1,14 +1,90 @@
 {
-  "count": 622,
+  "count": 833,
   "count_by_length": {
-    "3": 140,
-    "4": 482
+    "3": 180,
+    "4": 653
   },
-  "generated_at": "2026-10-23T19:52:13Z",
+  "extra_sources": [
+    {
+      "digest": "sha256:90564bab5a051907a7a5d2b310fe28b2cab4cc829bcd39fae1f80d0b049865f7",
+      "url": "https://registry.npmjs.org/human-names/-/human-names-1.0.13.tgz"
+    }
+  ],
+  "generated_at": "2026-12-25T20:15:14Z",
   "policy": {
     "confusable": {
-      "extra_words": [],
-      "keep_names": [],
+      "extra_words": [
+        "bash",
+        "code",
+        "cruz",
+        "curl",
+        "deja",
+        "diff",
+        "disk",
+        "dock",
+        "file",
+        "fork",
+        "grep",
+        "helm",
+        "host",
+        "http",
+        "java",
+        "kill",
+        "kube",
+        "lint",
+        "load",
+        "lock",
+        "logs",
+        "make",
+        "mock",
+        "nada",
+        "node",
+        "null",
+        "pack",
+        "path",
+        "perl",
+        "ping",
+        "pipe",
+        "plan",
+        "port",
+        "pull",
+        "push",
+        "reed",
+        "reid",
+        "repo",
+        "rest",
+        "root",
+        "ruby",
+        "rust",
+        "scan",
+        "scot",
+        "seed",
+        "ship",
+        "skye",
+        "sync",
+        "task",
+        "test",
+        "tmux",
+        "toml",
+        "tory",
+        "tree",
+        "type",
+        "unit",
+        "user",
+        "venv",
+        "wait",
+        "warn",
+        "work",
+        "yaml",
+        "zero"
+      ],
+      "keep_names": [
+        "brad",
+        "clay",
+        "john",
+        "josh",
+        "lily"
+      ],
       "max_edit_distance": 1,
       "words_digest": "sha512-3NHnE1uq33ZE/CIwaZ6gqxa4BnglHnxeAcTM0GJ7cmtRGcvX9InMK/IqLtYcUMFCUpUNgybH+DzkqdgAo3F1zg==",
       "words_member": "package/index.dic",
@@ -27,6 +103,16 @@
     "schema": 1,
     "source": {
       "digest": "sha256:726e46254f2ed03f1ffb5d941dae3bc67c35123941c29becd02d48d0caa2a671",
+      "extra_sources": [
+        {
+          "digest": "sha256:90564bab5a051907a7a5d2b310fe28b2cab4cc829bcd39fae1f80d0b049865f7",
+          "members": [
+            "package/data/female-human-names-en.json",
+            "package/data/male-human-names-en.json"
+          ],
+          "url": "https://registry.npmjs.org/human-names/-/human-names-1.0.13.tgz"
+        }
+      ],
       "members": [
         "names-0.3.0/names/dist.male.first",
         "names-0.3.0/names/dist.female.first"
@@ -36,7 +122,7 @@
   },
   "policy_commit": null,
   "policy_committed_at": null,
-  "policy_digest": "sha256:d5edccb438fa40b0da92950e4f242d113116332bd005f4ffd5d66b37a04fa01c",
+  "policy_digest": "sha256:21ca885fa6243a1cf515e7a5c23168d2b2ac6fe6f4e432eb1420114d500dc7a9",
   "schema": 1,
   "source": {
     "digest": "sha256:726e46254f2ed03f1ffb5d941dae3bc67c35123941c29becd02d48d0caa2a671",
@@ -46,5 +132,5 @@
     "digest": "sha512-3NHnE1uq33ZE/CIwaZ6gqxa4BnglHnxeAcTM0GJ7cmtRGcvX9InMK/IqLtYcUMFCUpUNgybH+DzkqdgAo3F1zg==",
     "url": "https://registry.npmjs.org/dictionary-en/-/dictionary-en-4.0.0.tgz"
   },
-  "writer": "ai-cli-utils 0.8.0"
+  "writer": "ai-cli-utils 0.9.1"
 }

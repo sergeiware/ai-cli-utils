@@ -119,7 +119,7 @@ _POLICY_TABLES: dict[str, frozenset[str] | None] = {
     "offline_spares": None,
     "denylist": None,
     "limits": frozenset({"min_name_length", "max_name_length"}),
-    "source": frozenset({"url", "digest", "members"}),
+    "source": frozenset({"url", "digest", "members", "extra_sources"}),
     "confusable": frozenset(
         {"words_url", "words_digest", "words_member", "max_edit_distance", "extra_words", "keep_names"}
     ),
