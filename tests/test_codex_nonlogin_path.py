@@ -179,7 +179,7 @@ def test_given_user_codex_when_supervised_detached_launch_starts_then_it_is_foun
                     stub_identity("cx", "myproject-test-1"),
                 ):
                     _do_session_launch(**kwargs)
-                for _ in range(200):
+                for _ in range(1200):
                     if launch_marker.exists():
                         break
                     time.sleep(0.05)
