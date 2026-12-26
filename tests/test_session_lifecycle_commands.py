@@ -15,7 +15,7 @@ import pytest
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from process_ownership import reap_tree, spawn_owned_python
 
-from ai_cli import codex_session
+from ai_cli import codex_session, session_register
 from ai_cli import config as ai_config
 from ai_cli import session_launch_state as launch_state
 from ai_cli import session_registry as registry
@@ -182,3 +182,29 @@ def test_given_codex_confirmation_when_the_thread_is_known_then_start_command_ru
     assert codex_session.confirm_from_environment([]) == 0
 
     assert calls()[-1] == ["up", NAME, "--client", "codex", "--pid", str(agent.pid), "--session-id=thread-1"]
+
+
+@pytest.mark.parametrize(("args", "registered"), [([], ["codex"]), (["--headless"], [])])
+def test_only_a_session_with_its_own_codex_process_registers_from_the_confirmation(
+    args, registered, tmp_path, monkeypatch, calls, agents
+):
+    agent = agents("codex")
+    _run("cx", tmp_path, agent)
+    seen: list[str] = []
+    monkeypatch.setattr(session_register, "register", seen.append)
+    monkeypatch.setattr(codex_session, "confirm", lambda *_args: None)
+    monkeypatch.setenv(codex_session.SLOT_RECORD_ENV, str(tmp_path / "slot.codex.json"))
+    monkeypatch.setenv(codex_session.LAUNCH_TOKEN_ENV, "token")
+    monkeypatch.setenv("AI_SESSION_NAME", NAME)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "thread-1"})))
+
+    assert codex_session.confirm_from_environment(args) == 0
+
+    assert seen == registered
+    assert calls()[-1] == ["up", NAME, "--client", "codex", "--pid", str(agent.pid), "--session-id=thread-1"]
+
+
+def test_an_unknown_confirmation_argument_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv(codex_session.SLOT_RECORD_ENV, str(tmp_path / "slot.codex.json"))
+    monkeypatch.setenv(codex_session.LAUNCH_TOKEN_ENV, "token")
+    assert codex_session.confirm_from_environment(["--other"]) == 1
