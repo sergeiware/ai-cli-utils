@@ -495,8 +495,8 @@ def _present_flags(args: Sequence[str]) -> set[str]:
             break
         if token.startswith("--"):
             flags.add(token.split("=", 1)[0])
-        elif token.startswith("-") and len(token) == 2:
-            flags.add(token)
+        elif token.startswith("-") and (len(token) == 2 or (len(token) > 2 and token[2] == "=")):
+            flags.add(token[:2])
     return flags
 
 
@@ -504,11 +504,120 @@ def _flag_already_present(flag: str, present: set[str]) -> bool:
     return flag in present or (flag == "--model" and "-m" in present)
 
 
+def split_codex_approval(args: Sequence[str]) -> tuple[str | None, list[str]]:
+    """Separate an explicit approval option from arguments sent to a remote TUI."""
+    result: list[str] = []
+    approval = None
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            result.extend(args[index:])
+            break
+        if token in {"-a", "--ask-for-approval"} and index + 1 < len(args) and args[index + 1] != "--":
+            if approval is not None:
+                raise LaunchPermissionError("duplicate Codex approval options")
+            approval = args[index + 1]
+            index += 2
+            continue
+        if token.startswith(("--ask-for-approval=", "-a=")):
+            if approval is not None:
+                raise LaunchPermissionError("duplicate Codex approval options")
+            approval = token.partition("=")[2]
+            index += 1
+            continue
+        if token.startswith("-a") and not token.startswith("--") and len(token) > 2:
+            if approval is not None:
+                raise LaunchPermissionError("duplicate Codex approval options")
+            approval = token[2:]
+            index += 1
+            continue
+        result.append(token)
+        index += 1
+    return approval, result
+
+
+def split_codex_sandbox(args: Sequence[str]) -> tuple[str | None, list[str]]:
+    """Separate an explicit sandbox option from arguments sent to a remote TUI."""
+    result: list[str] = []
+    selected = None
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            result.extend(args[index:])
+            break
+        if token in {"-s", "--sandbox"} and index + 1 < len(args) and args[index + 1] != "--":
+            if selected is not None:
+                raise LaunchPermissionError("duplicate Codex sandbox options")
+            selected = args[index + 1]
+            index += 2
+            continue
+        if token.startswith(("--sandbox=", "-s=")):
+            if selected is not None:
+                raise LaunchPermissionError("duplicate Codex sandbox options")
+            selected = token.partition("=")[2]
+            index += 1
+            continue
+        if token.startswith("-s") and not token.startswith("--") and len(token) > 2:
+            if selected is not None:
+                raise LaunchPermissionError("duplicate Codex sandbox options")
+            selected = token[2:]
+            index += 1
+            continue
+        result.append(token)
+        index += 1
+    return selected, result
+
+
+def split_codex_policy_config(args: Sequence[str]) -> tuple[dict[str, str], list[str]]:
+    """Move only permission config overrides to the app-server."""
+    policy: dict[str, str] = {}
+    result: list[str] = []
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            result.extend(args[index:])
+            break
+        separate = token in {"-c", "--config"} and index + 1 < len(args)
+        if separate:
+            raw = args[index + 1]
+        elif token.startswith("--config="):
+            raw = token.removeprefix("--config=")
+        elif token.startswith("-c") and len(token) > 2:
+            raw = token[2:].removeprefix("=")
+        else:
+            raw = ""
+        key, equals, value = raw.partition("=")
+        key = key.strip()
+        if equals and key in {"approval_policy", "sandbox_mode"}:
+            policy[key] = value
+            index += 2 if separate else 1
+            continue
+        result.append(token)
+        if separate:
+            result.append(args[index + 1])
+        index += 2 if separate else 1
+    return policy, result
+
+
 def codex_permission_flags(*, sandbox: bool, extra_args: Sequence[str] = ()) -> list[str]:
     """Return Codex permission flags unless ``extra_args`` already selects one."""
     present = _present_flags(extra_args)
-    if present & {"--dangerously-bypass-approvals-and-sandbox", "--sandbox", "-s"}:
+    policy, _ = split_codex_policy_config(extra_args)
+    selected_sandbox, _ = split_codex_sandbox(extra_args)
+    approval, _ = split_codex_approval(extra_args)
+    if "--dangerously-bypass-approvals-and-sandbox" in present:
+        if approval is not None or selected_sandbox is not None or policy:
+            raise LaunchPermissionError("Codex bypass conflicts with explicit permission overrides")
         return []
+    if present & {"--sandbox", "-s"}:
+        return []
+    if "sandbox_mode" in policy or selected_sandbox is not None:
+        return []
+    if approval is not None or present & {"--ask-for-approval", "-a"} or "approval_policy" in policy:
+        return ["--sandbox", "workspace-write" if sandbox else "danger-full-access"]
     return list(CODEX_SANDBOX_FLAGS if sandbox else CODEX_UNLOCKED_FLAGS)
 
 
@@ -517,9 +626,27 @@ def codex_permission_config(*, sandbox: bool, extra_args: Sequence[str] = ()) ->
 
     A TUI attached to a separate app-server (``--remote``) cannot take permission flags: Codex
     refuses them when resuming, because the server owns the permissions. The same policy is
-    therefore handed to the server's own configuration. Empty when ``extra_args`` already
-    selects a permission mode, as for the flags.
+    therefore handed to the server's own configuration. Explicit permission options in
+    ``extra_args`` are moved to that configuration rather than applied to the remote TUI.
     """
+    policy, rest = split_codex_policy_config(extra_args)
+    approval, rest = split_codex_approval(rest)
+    selected_sandbox, rest = split_codex_sandbox(rest)
+    if "--dangerously-bypass-approvals-and-sandbox" in _present_flags(rest):
+        if approval is not None or selected_sandbox is not None or policy:
+            raise LaunchPermissionError("Codex bypass conflicts with explicit permission overrides")
+        return ["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"']
+    approval = json.dumps(approval) if approval is not None else policy.get("approval_policy")
+    selected_sandbox = json.dumps(selected_sandbox) if selected_sandbox is not None else policy.get("sandbox_mode")
+    if approval is not None:
+        return [
+            "-c",
+            f"approval_policy={approval}",
+            "-c",
+            f"sandbox_mode={selected_sandbox if selected_sandbox is not None else json.dumps('workspace-write' if sandbox else 'danger-full-access')}",
+        ]
+    if selected_sandbox is not None:
+        return ["-c", f"sandbox_mode={selected_sandbox}"]
     if not codex_permission_flags(sandbox=sandbox, extra_args=extra_args):
         return []
     if sandbox:

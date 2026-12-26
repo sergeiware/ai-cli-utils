@@ -41,6 +41,62 @@ def test_given_empty_config_when_resolving_permissions_then_every_engine_default
     assert agy_perms.agy_extra_args() == ["--dangerously-skip-permissions", "--mode", "auto"]
 
 
+@pytest.mark.parametrize("approval_flag", ["-a", "--ask-for-approval"])
+def test_given_explicit_codex_approval_when_building_command_then_it_is_not_bypassed(
+    tmp_path, monkeypatch, approval_flag
+):
+    monkeypatch.setattr(codex_session, "find_thread", lambda _name: None)
+    monkeypatch.setattr("ai_cli.session_model.load_policy", lambda: None)
+    command = launch_engine_command._bare_engine_command(
+        "cx", "myproject-1", tmp_path, None, "--no-sandbox", [approval_flag, "on-request"], sandbox=False
+    )
+
+    assert "--dangerously-bypass-approvals-and-sandbox" not in command
+    assert command[command.index(approval_flag) + 1] == "on-request"
+    assert command[command.index("--sandbox") + 1] == "danger-full-access"
+
+
+@pytest.mark.parametrize("option", ["-aon-request", '-capproval_policy="on-request"'])
+def test_given_compact_codex_approval_when_building_command_then_it_is_not_bypassed(tmp_path, monkeypatch, option):
+    monkeypatch.setattr(codex_session, "find_thread", lambda _name: None)
+    monkeypatch.setattr("ai_cli.session_model.load_policy", lambda: None)
+    command = launch_engine_command._bare_engine_command(
+        "cx", "myproject-1", tmp_path, None, "--no-sandbox", [option], sandbox=False
+    )
+
+    assert "--dangerously-bypass-approvals-and-sandbox" not in command
+    assert option in command
+    assert command[command.index("--sandbox") + 1] == "danger-full-access"
+
+
+def test_given_conflicting_codex_bypass_when_building_bare_command_then_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(codex_session, "find_thread", lambda _name: None)
+    monkeypatch.setattr("ai_cli.session_model.load_policy", lambda: None)
+    with pytest.raises(LaunchPermissionError, match="bypass conflicts"):
+        launch_engine_command._bare_engine_command(
+            "cx",
+            "myproject-1",
+            tmp_path,
+            None,
+            "--no-sandbox",
+            ["--dangerously-bypass-approvals-and-sandbox", "-aon-request"],
+            sandbox=False,
+        )
+
+
+@pytest.mark.parametrize("setting", ['approval_policy="on-request"', 'approval_policy = "on-request"'])
+def test_given_codex_config_approval_when_building_command_then_it_is_not_bypassed(tmp_path, monkeypatch, setting):
+    monkeypatch.setattr(codex_session, "find_thread", lambda _name: None)
+    monkeypatch.setattr("ai_cli.session_model.load_policy", lambda: None)
+    command = launch_engine_command._bare_engine_command(
+        "cx", "myproject-1", tmp_path, None, "--no-sandbox", ["-c", setting], sandbox=False
+    )
+
+    assert "--dangerously-bypass-approvals-and-sandbox" not in command
+    assert setting in command
+    assert command[command.index("--sandbox") + 1] == "danger-full-access"
+
+
 def test_given_machine_and_engine_profiles_when_resolving_then_option_beats_profile_beats_default():
     cfg = {
         "machine": {
@@ -442,4 +498,7 @@ def test_given_codex_permission_config_when_unlocked_sandboxed_or_user_overridde
         'sandbox_mode="danger-full-access"',
     ]
     assert codex_permission_config(sandbox=True) == ["-c", 'sandbox_mode="workspace-write"']
-    assert codex_permission_config(sandbox=False, extra_args=["--sandbox", "read-only"]) == []
+    assert codex_permission_config(sandbox=False, extra_args=["--sandbox", "read-only"]) == [
+        "-c",
+        'sandbox_mode="read-only"',
+    ]
