@@ -33,6 +33,7 @@ PUBLISH_DEFAULTS = {
     "remote": "origin",
     "ref_prefix": "refs/heads/fleet-sessions/",
     "debounce_seconds": 60,
+    "heartbeat_seconds": 600,
     "host": "",
 }
 
