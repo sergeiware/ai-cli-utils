@@ -22,6 +22,21 @@ from pathlib import Path
 from . import codex_daemon
 from .codex_session import LAUNCH_TOKEN_ENV, SLOT_RECORD_ENV, _read
 
+THREAD_REQUESTS = frozenset(
+    {
+        "thread/goal/clear",
+        "thread/goal/get",
+        "thread/goal/set",
+        "thread/items/list",
+        "thread/queue/add",
+        "thread/queue/list",
+        "thread/read",
+        "turn/interrupt",
+        "turn/start",
+        "turn/steer",
+    }
+)
+"""Requests that act on the thread they name; the daemon ignores a thread id given to any other."""
 UNSCOPED_REQUESTS = frozenset({"initialize", "account/read", "account/rateLimits/read"})
 """Requests that name no thread and change nothing."""
 REFUSED = -32600
@@ -74,7 +89,7 @@ class Gate:
         params = frame.get("params")
         if method == "thread/loaded/list":
             await self._list(request_id)
-        elif method in UNSCOPED_REQUESTS or self._own(params):
+        elif method in UNSCOPED_REQUESTS or (method in THREAD_REQUESTS and self._own(params)):
             await self._to_daemon(frame)
         else:
             await self._refuse(request_id, "this socket serves only its own session's thread")
