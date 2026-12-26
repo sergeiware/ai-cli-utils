@@ -205,6 +205,7 @@ LEGACY_STATUSES = {"excluded": "rejected", "needs-review": "unreviewed"}
 SCOPE_KINDS = ("repo", "host", "session")
 # A spare the cutover import holds for an old offline client; ordinary commands never release it.
 QUARANTINED = "cutover-quarantined"
+FREE = "free"
 RETIRING = "retiring"
 RETIRED = "retired"
 RETIREMENT_SOURCES = (RETIRING, RETIRED)
@@ -708,8 +709,8 @@ class Registry:
         """Bring the store's own schema to the row schema that carries session ids; the git tree needs none."""
 
     def find_names(self, filters: dict[str, str | None]) -> list[dict]:
-        """The pool names matching every filter, from one query; only a database registry has one."""
-        raise WriteRefusedError("searching names needs the database registry; this one is a git tree")
+        """The pool names matching every filter, each with its status, verdicts and hold."""
+        raise NotImplementedError
 
     def history(self, name: str) -> list[dict]:
         """Every past value of ``name``'s status, verdicts and hold; only the fleet's Dolt registry keeps it."""
@@ -823,6 +824,21 @@ class FleetRegistry(Registry):
             raise RegistryError(str(exc)) from exc
 
 
+def _found_in_tree(name: str, row: dict | None) -> dict:
+    hold = None
+    if row is not None:
+        state = "reserved" if row["kind"] == "spare" and row["state"] == "active" else row["state"]
+        hold = {"kind": row["kind"], "machine": row.get("machine"), "state": state, "title": row.get("title")}
+    return {"name": name, "status": None, "verdicts": [], "hold": hold}
+
+
+def _matches_hold(hold: dict | None, filters: dict[str, str | None]) -> bool:
+    machine, state = filters.get("machine"), filters.get("state")
+    if machine and (hold is None or hold["machine"] != machine):
+        return False
+    return not state or (FREE if hold is None else hold["state"]) == state
+
+
 class GitRegistry(FleetRegistry):
     """The shared registry as a git tree: one ref of a sibling repository, written with plumbing."""
 
@@ -864,6 +880,16 @@ class GitRegistry(FleetRegistry):
                 )
             raise fetch_failure(f"could not fetch {self.ref} from {self.remote}", stderr)
         return self._last_fetched()
+
+    def find_names(self, filters: dict[str, str | None]) -> list[dict]:
+        """The pool names matching every filter, read from the tree; it holds no status and no verdict."""
+        if any(filters.get(key) for key in ("status", "scope_kind", "scope_value")):
+            raise WriteRefusedError(
+                "the git-tree registry keeps no name status and no verdicts; filter by -m/--machine or -t/--state"
+            )
+        snapshot = self.snapshot()
+        found = [_found_in_tree(name, snapshot.rows.get(name)) for name in sorted(snapshot.available)]
+        return [entry for entry in found if _matches_hold(entry["hold"], filters)]
 
     def _last_fetched(self) -> str | None:
         result = self._git("rev-parse", "--verify", "--quiet", f"{PRIVATE_REF}^{{commit}}", check=False)

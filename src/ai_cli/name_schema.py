@@ -774,7 +774,9 @@ def find_query(filters: dict[str, str | None]) -> Statement:
     where, params = [], []
     for key in FIND_FILTERS:
         value = filters.get(key)
-        if value is not None:
+        if key == "state" and value == reg.FREE:
+            where.append("h.token is null")
+        elif value is not None:
             where.append(f"{_FIND_COLUMNS[key]} = ?")
             params.append(value)
     sql = (
