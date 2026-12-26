@@ -144,7 +144,7 @@ class FakeStore:
     ) -> subprocess.CompletedProcess[str]:
         self.save()
         env = {
-            **os.environ,
+            **{k: v for k, v in os.environ.items() if not k.startswith("PRE_COMMIT_") and k != "PRE_PUSH_LINES"},
             "FAKE_BD_STATE": str(self.state),
             "FAKE_BD_LOG": str(self.log),
         }
