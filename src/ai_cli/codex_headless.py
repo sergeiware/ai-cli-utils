@@ -335,7 +335,7 @@ class Session:
             output.warning(Tag.SESSION, "session", f"The pane was not recorded for this thread: {failure}")
         state = "new" if first else "resumed"
         show(f"Codex thread {self.thread} ({state}, {result.get('model')}) runs in the shared daemon.")
-        show("Prompt it here or from any client of this account. /quit stops this session.")
+        show("Prompt it here or from any client of this account. /quit closes this client.")
 
     async def confirm(self, rollout: object) -> None:
         """Bind the slot to the exact thread, from a child so the launch's control bridge can check its parent."""
@@ -436,7 +436,7 @@ class Session:
 
     async def interrupt(self) -> None:
         if self.turn is None:
-            show("No turn is running. /quit stops this session.")
+            show("No turn is running. /quit closes this client.")
             return
         with contextlib.suppress(Refused, DaemonLost):
             await self._call("turn/interrupt", turnId=self.turn)

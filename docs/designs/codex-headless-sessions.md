@@ -59,6 +59,8 @@ generation and the restart path see the same process as with the terminal UI. Th
 A pasted block is one prompt: an Enter counts once the input has been quiet for a moment, and
 never inside a bracketed paste. The pane takes `/compact`, `/goal TEXT`, `/goal clear`,
 `/rename NAME` and `/quit`; Ctrl+C interrupts the running turn.
+`/quit` closes the driver as it closes the terminal UI: the session script then starts it again on the
+same thread unless Ctrl+C is pressed.
 
 If the daemon goes away the driver connects again, with growing pauses, and resumes the same
 thread; prompts typed meanwhile are sent then. Ending the session ends only the driver. The daemon

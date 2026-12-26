@@ -188,9 +188,12 @@ class Pane:
     def text(self) -> str:
         while select.select([self.controller], [], [], 0)[0]:
             try:
-                self._text += os.read(self.controller, 65536).decode("utf-8", "replace")
+                data = os.read(self.controller, 65536)
             except OSError:
                 break
+            if not data:
+                break
+            self._text += data.decode("utf-8", "replace")
         return self._text
 
     def shows(self, wanted: str) -> None:
