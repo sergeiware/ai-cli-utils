@@ -1075,6 +1075,41 @@ def test_given_event_completion_when_restarting_then_emits_identity_without_poll
     world.listener.close.assert_called_once()
 
 
+@pytest.mark.parametrize(("command", "success"), [(["-Y"], "ready"), (["-E", "-X"], "started")])
+@pytest.mark.parametrize("extra", [None, "user", "assistant", "tool", "unfinished-command"])
+def test_given_local_command_after_turn_when_restart_requested_then_only_completed_turn_passes(
+    event_world, command, success, extra
+):
+    world = event_world
+    command_row = {"type": "user", "message": {"content": "<command-name>/reload-plugins</command-name>"}}
+    world.rows.extend(
+        [
+            {
+                "type": "user",
+                "isMeta": True,
+                "message": {"content": "<local-command-caveat>Local command</local-command-caveat>"},
+            },
+            command_row,
+            {"type": "system", "subtype": "local_command"},
+        ]
+    )
+    if extra == "unfinished-command":
+        world.rows.append(command_row)
+    elif extra:
+        world.rows.append({"type": extra, "message": {"content": "Continue"}})
+    world.write()
+
+    code, report, _ = world.cli(*command, SESSION_ID)
+
+    if extra is None:
+        assert (code, report["reason"]) == (0, success)
+    elif success == "ready":
+        assert code == 1 and report["gates"]["idle-background-transcript"] == "busy"
+    else:
+        assert (code, report["reason"], report["detail"]) == (1, "busy", "transcript has no final turn boundary")
+    assert world.signals == ([(101, signal.SIGTERM)] if extra is None and success == "started" else [])
+
+
 @pytest.mark.parametrize(
     ("command", "keeps_growing"),
     [(["-E", "-X"], False), (["-E", "-X"], True), (["-Y"], True)],

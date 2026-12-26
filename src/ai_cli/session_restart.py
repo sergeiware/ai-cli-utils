@@ -616,6 +616,22 @@ def _completed_compaction(chain: list[dict]) -> bool:
     return True
 
 
+def _local_command_completed(caveat: dict, command: dict, result: dict) -> bool:
+    if result.get("type") != "system" or result.get("subtype") != "local_command":
+        return False
+    if any(row.get("type") != "user" or "toolUseResult" in row for row in (caveat, command)):
+        return False
+    warning = caveat.get("message", {}).get("content")
+    content = command.get("message", {}).get("content")
+    return (
+        caveat.get("isMeta") is True
+        and isinstance(warning, str)
+        and warning.startswith("<local-command-caveat>")
+        and isinstance(content, str)
+        and re.match(r"<command-name>/[^\s<>]+</command-name>", content) is not None
+    )
+
+
 def idle_gate(record: dict, rows: list[dict], settings: dict) -> None:
     try:
         quiet = time.time() - _timestamp(record.get("statusUpdatedAt"))
@@ -625,6 +641,8 @@ def idle_gate(record: dict, rows: list[dict], settings: dict) -> None:
         raise Refusal("busy", "registry is not settled idle")
     # Metadata/notifications can follow a completed turn; user/assistant/tool records cannot.
     chain = [row for row in rows if row.get("type") in ("user", "assistant", "system", "tool")]
+    while len(chain) >= 3 and _local_command_completed(*chain[-3:]):
+        del chain[-3:]
     if not chain or (chain[-1].get("subtype") != "turn_duration" and not _completed_compaction(chain)):
         raise Refusal("busy", "transcript has no final turn boundary")
     turn_end = next((row for row in reversed(chain) if row.get("subtype") == "turn_duration"), None)
