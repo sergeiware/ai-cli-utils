@@ -13,7 +13,7 @@ from pathlib import Path
 import portalocker
 
 from . import output as _out
-from .config import _pid_alive, get_xdg_state_home
+from .config import _pid_alive, ai_command, get_xdg_state_home
 from .output import Tag
 
 _STALE_SESSION_REAPER_WATCHER = "stale-session-reaper"
@@ -125,7 +125,7 @@ def _cmd_stale_session_reaper_start() -> bool:
                 endpoint = _ensure_circusd()
                 from circus.client import CircusClient
 
-                ai_bin = shutil.which("ai") or "ai"
+                ai_bin = ai_command()
                 client = CircusClient(endpoint=endpoint, timeout=5.0)
                 status = client.send_message("status")
                 statuses = status.get("statuses", {}) if isinstance(status, dict) else {}
@@ -180,7 +180,7 @@ def _start_stale_session_reaper_for_launch() -> None:
     """Schedule reaper startup without delaying or failing a Claude launch."""
     if _native_windows():
         return
-    ai_bin = shutil.which("ai") or "ai"
+    ai_bin = ai_command()
     try:
         # Keep stderr attached so the child can emit the single actionable
         # warning from the lifecycle command if Circus startup fails.
