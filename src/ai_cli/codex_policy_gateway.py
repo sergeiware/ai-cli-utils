@@ -440,9 +440,18 @@ async def run_gateway(socket_path: Path, owner: dict[str, Any], engine_cmd: Sequ
         session_holder.append(session)
         ingress = GatewayIngress(socket_path, owner, session, on_disconnect=session.disconnect)
 
+        async def watch_owner() -> None:
+            while live(owner):
+                await asyncio.sleep(1.0)
+            stop.set()
+
         proc_wait = asyncio.create_task(proc.wait())
         stop_wait = asyncio.create_task(stop.wait())
+        owner_wait = asyncio.create_task(watch_owner())
         done, pending = await asyncio.wait({proc_wait, stop_wait}, return_when=asyncio.FIRST_COMPLETED)
+        owner_wait.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await owner_wait
         for task in pending:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
