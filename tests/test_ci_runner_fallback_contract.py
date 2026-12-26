@@ -72,7 +72,7 @@ EXPECTED_JOBS = {
         "test-macos-second-round": "macos-latest",
         "test-macos": "ubuntu-latest",
     },
-    "ci-cancel-closed.yml": {"cancel": "ubuntu-latest"},
+    "ci-cancel-closed.yml": {"cancel": "ubuntu-latest", "cancel-deleted-branch": "ubuntu-latest"},
     "publish.yml": {"build": "ubuntu-latest", "publish": "ubuntu-latest", "release": "ubuntu-latest"},
     "wiki.yml": {"build": "ubuntu-latest", "publish": "ubuntu-latest"},
 }

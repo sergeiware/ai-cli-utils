@@ -74,9 +74,23 @@ def test_given_a_closed_pull_request_when_its_workflow_runs_then_it_takes_over_t
     names = [yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["name"] for name in ci]
     cancel = closed["jobs"]["cancel"]
 
-    assert closed[True] == {"pull_request": {"types": ["closed"]}}
+    assert closed[True]["pull_request"] == {"types": ["closed"]}
     assert cancel["strategy"]["matrix"]["workflow"] == names
     assert cancel["concurrency"] == {
         "group": "${{ matrix.workflow }}-pr-${{ github.event.pull_request.number }}",
         "cancel-in-progress": True,
     }
+
+
+def test_given_a_deleted_branch_when_its_workflow_runs_then_it_cancels_that_branchs_runs_without_running_its_code():
+    closed = yaml.safe_load((WORKFLOWS / "ci-cancel-closed.yml").read_text(encoding="utf-8"))
+    cancel = closed["jobs"]["cancel-deleted-branch"]
+    step = cancel["steps"][-1]
+
+    assert "delete" in closed[True]
+    assert cancel["if"] == "github.event_name == 'delete' && github.event.ref_type == 'branch'"
+    assert cancel["permissions"] == {"actions": "write"}
+    assert [each for each in cancel["steps"] if "uses" in each] == []
+    assert step["env"]["BRANCH"] == "${{ github.event.ref }}"
+    assert "${{" not in step["run"]
+    assert "/cancel" in step["run"]

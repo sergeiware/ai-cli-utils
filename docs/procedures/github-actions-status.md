@@ -316,6 +316,11 @@ id, so it never cancels or waits on another run.
 three CI workflows, so the running CI of a closed pull request ends. Merge queue candidates are pull
 requests too. Before this, a dropped candidate kept its macOS runners while live ones waited.
 
+That run does not start for a dropped candidate: three were closed unmerged on 2026-12-26 and none got
+one. GitHub also starts no `pull_request` workflow for a pull request with a merge conflict. The queue
+deletes a candidate's branch seconds after closing it, so the job `cancel-deleted-branch` starts on
+`delete` and cancels the unfinished pull request runs of that branch. It checks out nothing.
+
 ### A second round for shards without a runner
 
 GitHub cancels a hosted job that waited too long for a runner, with the message "The job was not
