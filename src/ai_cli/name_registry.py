@@ -2034,7 +2034,8 @@ def reserve_label(registry: Registry, slot: Slot, label: str) -> Reservation:
     title = f"{slot.stem}-{label}"
 
     def build(snapshot: Snapshot) -> Change:
-        _ = snapshot.policy
+        if snapshot.generation is not None and isinstance(snapshot.generation.get("policy"), dict):
+            require_known_policy(snapshot.generation["policy"], snapshot.policy_schemas)
         check_reserved_client(snapshot, token, slot.client, slot.machine, slot.repo_alias, claim=True)
         holder = snapshot.holder(token)
         if holder:
