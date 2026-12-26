@@ -13,6 +13,7 @@ from pathlib import Path
 import portalocker
 import pytest
 from process_ownership import spawn_owned
+from process_wait import scaled
 
 from ai_cli import codex_control, codex_session
 from ai_cli.codex_control import contract, request
@@ -80,7 +81,7 @@ def slot(tmp_path, monkeypatch):
         yield process, reply, record, metadata
     finally:
         if process.poll() is None:
-            process.communicate("exit\n", timeout=10)
+            process.communicate("exit\n", timeout=scaled(10))
         deadline = time.monotonic() + 5
         while list(directory.glob(contract()["record_glob"])) and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -182,7 +183,7 @@ def test_given_nonancestor_hook_when_bridge_refuses_then_confirmation_is_rolled_
             route="local-tmux",
             client_version="0.171.0",
         )
-    process.communicate("exit\n", timeout=10)
+    process.communicate("exit\n", timeout=scaled(10))
     target, _, _, next_token = codex_session.prepare(
         record,
         Path(original["cwd"]),

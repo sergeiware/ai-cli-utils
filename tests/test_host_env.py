@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import posix_shell
 import pytest
+from process_wait import scaled
 
 from ai_cli.config import get_xdg_config_home, read_relaunch_config
 from ai_cli.internal_dispatch import handle_internal
@@ -269,7 +270,7 @@ def test_given_a_stalled_login_shell_when_the_caller_is_killed_mid_probe_then_no
         shell_pid = stalled_pid()
         assert shell_pid is not None, "the login shell never started"
         caller.kill()
-        caller.wait(timeout=10)
+        caller.wait(timeout=scaled(10))
         assert _wait_until(lambda: not _alive(shell_pid), 5), "the login shell outlived its killed caller"
     finally:
         if caller.poll() is None:
@@ -315,7 +316,7 @@ def test_given_a_login_shell_that_leaves_the_probe_group_when_the_caller_is_kill
         assert shell_pid is not None, "the login shell never started"
         assert os.getpgid(shell_pid) == shell_pid, "the stand-in did not leave the probe's process group"
         caller.kill()
-        caller.wait(timeout=10)
+        caller.wait(timeout=scaled(10))
         assert _wait_until(lambda: not _alive(shell_pid), 5), (
             "a login shell in its own group outlived its killed caller"
         )

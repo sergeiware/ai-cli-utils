@@ -165,15 +165,17 @@ def session_home(tmp_path, monkeypatch):
             capture_output=True,
             text=True,
             check=False,
-            timeout=10,
+            timeout=scaled(10),
         )
         assert result.returncode == 0, result.stderr
 
     def tear_down():
-        subprocess.run(["tmux", "-S", socket, "kill-server"], capture_output=True, check=False, timeout=10)
+        subprocess.run(["tmux", "-S", socket, "kill-server"], capture_output=True, check=False, timeout=scaled(10))
 
     def session_alive():
-        result = subprocess.run(["tmux", "-S", socket, "has-session"], capture_output=True, check=False, timeout=10)
+        result = subprocess.run(
+            ["tmux", "-S", socket, "has-session"], capture_output=True, check=False, timeout=scaled(10)
+        )
         return result.returncode == 0
 
     def agent_launches():

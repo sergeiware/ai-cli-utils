@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from process_ownership import spawn_owned
+from process_wait import scaled
 
 from ai_cli import agy_confined_bridge, agy_control, agy_session, codex_control, codex_session, control_bridge
 
@@ -85,7 +86,7 @@ def test_given_slow_cold_start_bridge_when_within_readiness_bound_then_returns_r
         assert child.poll() is None
     finally:
         child.terminate()
-        child.wait(timeout=5)
+        child.wait(timeout=scaled(5))
         if child.stdout is not None:
             child.stdout.close()
 

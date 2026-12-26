@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 import psutil
 import pytest
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
+from process_wait import scaled
 
 from ai_cli import agy_session, codex_session, launch_logging, output
 from ai_cli.process_probe import probe_for
@@ -141,7 +142,9 @@ def _spawn_detached_orphan(*, ignore_sigterm: bool = False):
             "start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
             "print(p.pid, flush=True)\n"
         )
-        res = subprocess.run([sys.executable, "-c", spawner], capture_output=True, text=True, check=True, timeout=15)
+        res = subprocess.run(
+            [sys.executable, "-c", spawner], capture_output=True, text=True, check=True, timeout=scaled(15)
+        )
         pid = int(res.stdout.strip())
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
@@ -191,7 +194,7 @@ def _spawn_process_with_controlling_tty():
             capture_output=True,
             text=True,
             check=True,
-            timeout=15,
+            timeout=scaled(15),
         )
         pid = int(res.stdout.strip())
         buf = b""
@@ -698,7 +701,7 @@ def test_given_real_tmux_pane_hosting_writer_when_prepare_called_then_refuses_na
                     capture_output=True,
                     text=True,
                     check=False,
-                    timeout=10,
+                    timeout=scaled(10),
                 )
                 assert started.returncode == 0, started.stderr
                 deadline = time.monotonic() + 5.0
@@ -715,4 +718,6 @@ def test_given_real_tmux_pane_hosting_writer_when_prepare_called_then_refuses_na
 
                 assert not probe_for().has_ended(child_pid)
             finally:
-                subprocess.run([tmux, "-S", str(sock), "kill-server"], capture_output=True, check=False, timeout=5)
+                subprocess.run(
+                    [tmux, "-S", str(sock), "kill-server"], capture_output=True, check=False, timeout=scaled(5)
+                )

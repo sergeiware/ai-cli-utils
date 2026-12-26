@@ -42,6 +42,7 @@ from pathlib import Path
 import psutil
 import pytest
 from process_ownership import reap, spawn_owned, spawn_owned_python
+from process_wait import scaled
 
 from ai_cli import process_probe
 from ai_cli.process_probe import ProcfsProbe, PsutilProbe, StartTimeMatch, probe_for
@@ -221,7 +222,7 @@ def test_given_a_running_process_when_probed_without_procfs_then_present_and_not
 def test_given_an_exited_process_when_probed_without_procfs_then_it_has_ended(sleeper):
     proc, _ = sleeper()
     proc.kill()
-    proc.wait(timeout=15)
+    proc.wait(timeout=scaled(15))
 
     assert PsutilProbe().has_ended(proc.pid) is True
 
@@ -517,7 +518,7 @@ def test_given_a_pid_that_is_already_gone_when_ended_then_it_reports_ended(sleep
     proc, _ = sleeper()
     identity = psutil.Process(proc.pid).create_time()
     proc.kill()
-    proc.wait(timeout=15)
+    proc.wait(timeout=scaled(15))
 
     assert PsutilProbe().end_process(proc.pid, identity, timeout=0.5) is True
 
@@ -765,7 +766,7 @@ def test_given_a_dead_pid_without_procfs_when_liveness_checked_then_the_record_i
     for _attempt in range(5):
         proc, _ = sleeper()
         proc.kill()
-        proc.wait(timeout=15)
+        proc.wait(timeout=scaled(15))
         entry = _write_registry(tmp_path, proc.pid, "11111111-0000-4000-8000-000000000117", proc_start=_filetime(0))
         result = _cc_session_is_live(Path("/x/22222222-0000-4000-8000-000000000228.jsonl"))
         if not psutil.pid_exists(proc.pid):

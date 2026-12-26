@@ -7,6 +7,7 @@ from contextlib import ExitStack
 
 import pytest
 from process_ownership import spawn_owned
+from process_wait import scaled
 
 
 @pytest.fixture
@@ -55,7 +56,7 @@ with copier_mirror_lock():
             assert events.read_text().splitlines() == ["first entered"]
             with events.open("a") as log_events:
                 log_events.write("first leaving\n")
-        assert waiter.wait(timeout=10) == 0, output.read_text()
+        assert waiter.wait(timeout=scaled(10)) == 0, output.read_text()
 
     assert events.read_text().splitlines() == ["first entered", "first leaving", "second entered"]
     waiting = output.read_text()
@@ -122,7 +123,7 @@ with copier_mirror_lock():
         ],
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=scaled(10),
         check=False,
     )
     assert result.returncode == 7, result.stderr

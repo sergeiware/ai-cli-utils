@@ -3,6 +3,7 @@ import subprocess
 import sys
 
 from process_ownership import owned_process
+from process_wait import scaled
 
 _MESSAGE = "Updating 1.0 \u2192 2.0 \u2713"
 _CHILD = f"""\
@@ -26,7 +27,7 @@ def _capture_stdout(mode: str) -> subprocess.CompletedProcess[bytes]:
         stderr=subprocess.PIPE,
         env={**os.environ, "PYTHONIOENCODING": "cp1252:strict"},
     ) as process:
-        stdout, stderr = process.communicate(timeout=15)
+        stdout, stderr = process.communicate(timeout=scaled(15))
         return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 
 

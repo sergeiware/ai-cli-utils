@@ -629,7 +629,7 @@ def _watch_tmux_directory(directory: Path, tmux: str) -> None:
                     [tmux, "-S", str(socket), "display-message", "-p", "#{pid}"],
                     capture_output=True,
                     text=True,
-                    timeout=5,
+                    timeout=scaled(5),
                     check=False,
                 )
                 if probe.returncode == 0 and probe.stdout.strip().isdigit():
