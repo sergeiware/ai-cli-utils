@@ -177,10 +177,18 @@ def _open_update_pr(wt_dir: Path, project_name: str, source: str) -> PendingUpda
         acceptable: tuple[int, ...] = (0,),
         timeout: float = _STEP_TIMEOUT,
         run_env: dict[str, str] | None = None,
+        stdin_text: str | None = None,
     ) -> subprocess.CompletedProcess:
         try:
             result = subprocess.run(
-                args, cwd=wt_dir, capture_output=True, text=True, env=run_env or env, timeout=timeout, check=False
+                args,
+                cwd=wt_dir,
+                capture_output=True,
+                text=True,
+                input=stdin_text,
+                env=run_env or env,
+                timeout=timeout,
+                check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError(
@@ -256,12 +264,31 @@ def _open_update_pr(wt_dir: Path, project_name: str, source: str) -> PendingUpda
     return PendingUpdatePR(int(match[1]), url)
 
 
+def _patch_id(run: Callable[..., subprocess.CompletedProcess], git: list[str], rev: str) -> str:
+    diff = run([*git, "diff", "--no-ext-diff", f"{rev}~1", rev], "Patch lookup").stdout
+    if not diff.strip():
+        return ""
+    hashed = run([*git, "patch-id", "--stable"], "Patch id lookup", stdin_text=diff).stdout.strip()
+    return hashed.split()[0] if hashed else ""
+
+
+def _matches_published(run: Callable[..., subprocess.CompletedProcess], git: list[str], tracking: str) -> bool:
+    tip_tree = run([*git, "rev-parse", "HEAD^{tree}"], "Tip tree lookup").stdout.strip()
+    pub_tree = run([*git, "rev-parse", f"{tracking}^{{tree}}"], "Published tree lookup").stdout.strip()
+    if tip_tree and tip_tree == pub_tree:
+        return True
+    tip_patch = _patch_id(run, git, "HEAD")
+    pub_patch = _patch_id(run, git, tracking)
+    return bool(tip_patch and tip_patch == pub_patch)
+
+
 def _record_published_tip(run: Callable[..., subprocess.CompletedProcess], git: list[str], ref: str) -> None:
     """Record where the temp branch's tip is published, so a guarded branch delete can prove it.
 
     Written only when ``[worktree] marker_prefix`` is configured, as
     ``branch.<temp branch>.<prefix>-backup = origin:<ref>``, and only when the fetched
-    remote branch is exactly the local tip. Best-effort: the PR does not depend on it.
+    remote branch is the local tip (or carries the same tree/patch, in which case the temp
+    branch is aligned to the published tip first). Best-effort: the PR does not depend on it.
     """
     prefix = _config.get_worktree_marker_prefix()
     if not prefix:
@@ -272,7 +299,12 @@ def _record_published_tip(run: Callable[..., subprocess.CompletedProcess], git: 
         tip = run([*git, "rev-parse", "HEAD"], "Tip lookup").stdout.strip()
         published = run([*git, "rev-parse", "--verify", tracking], "Published tip lookup").stdout.strip()
         local = run([*git, "symbolic-ref", "--short", "HEAD"], "Branch lookup").stdout.strip()
-        if tip and tip == published and local:
-            run([*git, "config", f"branch.{local}.{prefix}-backup", f"origin:{ref}"], "Backup record")
+        if not (tip and published and local):
+            return
+        if tip != published:
+            if not _matches_published(run, git, tracking):
+                return
+            run([*git, "reset", "--hard", published], "Align temp branch to published tip")
+        run([*git, "config", f"branch.{local}.{prefix}-backup", f"origin:{ref}"], "Backup record")
     except RuntimeError:
         return
