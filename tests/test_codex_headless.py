@@ -22,6 +22,7 @@ import threading
 import time
 from pathlib import Path
 
+import posix_shell
 import pytest
 from click.testing import CliRunner
 from process_wait import process_wait_seconds
@@ -458,8 +459,8 @@ def test_only_a_headless_script_asks_for_the_daemon_and_its_metadata_says_so():
     assert "ai internal codex-headless-check -m some-model;" in headless
     assert re.search(r'codex_session launch .*local-tmux "\$\{_cx_headless\[@\]\}" -- -m some-model', headless)
     assert '"codex_headless": true' in headless
-    if shutil.which("bash"):
-        subprocess.run(["bash", "-n"], input=headless, text=True, check=True)
+    if shell := posix_shell.bash():
+        subprocess.run([shell, "-n"], input=headless, encoding="utf-8", check=True)
 
 
 def test_terminal_ui_reason_needs_a_detached_launch():
@@ -473,11 +474,15 @@ def test_terminal_ui_reason_needs_a_detached_launch():
 @pytest.mark.parametrize("shell", ["bash", "zsh"])
 @pytest.mark.parametrize(("mode", "words"), [("", 0), ("--headless", 1)])
 def test_given_the_check_refused_when_the_script_launches_then_no_empty_argument_is_passed(shell, mode, words):
-    if shutil.which(shell) is None:
+    program = posix_shell.require_bash() if shell == "bash" else shutil.which(shell)
+    if program is None:
         pytest.skip(f"{shell} is not installed")
     token = re.search(r"local-tmux (\S*_cx_headless\S*)", _script(codex_headless=True))
     done = subprocess.run(
-        [shell, "-c", f"_cx_headless=({mode}); set -- {token[1]}; echo $#"], capture_output=True, text=True, check=True
+        [program, "-c", f"_cx_headless=({mode}); set -- {token[1]}; echo $#"],
+        capture_output=True,
+        text=True,
+        check=True,
     )
     assert int(done.stdout) == words
 
@@ -502,7 +507,7 @@ def test_a_new_launch_decides_and_a_running_or_replayed_session_keeps_its_mode(
     script = None
     if running is not None:
         script = tmp_path / "session.sh"
-        script.write_text(_script(codex_headless=running))
+        script.write_text(_script(codex_headless=running), encoding="utf-8")
     chosen = launch._codex_headless(
         detached=detached,
         running=script,
