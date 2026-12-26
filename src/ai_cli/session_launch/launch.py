@@ -17,7 +17,6 @@ from typing import NoReturn
 from .. import agy_session as _agy_session
 from .. import compact_transport as _compact_transport
 from .. import config as _config
-from .. import direnv_setup as _direnv_setup
 from .. import firstmate as _firstmate
 from .. import iterm2 as _iterm2
 from .. import launch_lock as _launch_lock
@@ -56,6 +55,7 @@ from ..launch_reporter import LaunchReporter
 from ..output import Tag
 from . import agy_once as _agy_once
 from . import claude_resume as _claude_resume
+from . import detached as _detached_launch
 from . import engine_command as _engine_command
 from . import identity as _session_identity
 from . import migration as _launch_migration
@@ -371,31 +371,6 @@ def _split_attach(session_name: str, reporter: LaunchReporter) -> None:
         )
         return
     reporter.phase("session").outcome(f"{session_name} attached in an iTerm2 split pane")
-
-
-@_launch_lock.released_on_return
-def _preflight_direnv(
-    *, config: dict, dry_run: bool, project: str, project_prefix_override: str, remote: bool, reporter: LaunchReporter
-) -> None:
-    """Check direnv for the repository the session runs in, installing it unless this is a dry run."""
-    # A dry run reports what is missing but installs nothing.
-    # -p names the repo the session runs in, so its .envrc decides, not the cwd's.
-    _direnv_root = Path.cwd()
-    if project and not remote:
-        try:
-            aliases = _config.get_project_aliases(project=project, prefix=project_prefix_override)
-            _named_dir = _config._find_project_dir(_config.resolve_project_alias(project, aliases))
-        except _config.ProjectPrefixError as exc:
-            reporter.error("request", str(exc))
-            sys.exit(1)
-        if _named_dir.is_dir():
-            _direnv_root = _named_dir
-    _direnv_result = _direnv_setup.ensure_direnv(_direnv_root, config, auto_install=not dry_run)
-    # ensure_direnv reports its own installs and remediation through the active
-    # reporter; the fast no-op is verbose-only so a routine launch is not told
-    # about a check that took milliseconds and changed nothing.
-    if _direnv_result.installed:
-        reporter.detail("direnv", _direnv_result.detail or "ready")
 
 
 def _resolve_project_prefix(
@@ -722,22 +697,6 @@ def _check_engine_prerequisites(
     return agy_sign_in_token
 
 
-def _run_remote_detached(command: list[str], started: str, reporter: LaunchReporter) -> int:
-    """Run a remote launch that attaches nothing here, and return its exit code.
-
-    The session outlives this command, so nothing is recorded for this pane and nothing is marked ended.
-    """
-    if shutil.which(command[0]) is None:
-        reporter.error("transport", _remote_launch._missing_ssh_message(command[0]))
-        return 127
-    code = _out.run_relayed(_out.Tag.LAUNCH, "remote", command, stdin=subprocess.DEVNULL).returncode
-    if code:
-        reporter.error("transport", f"the detached launch on the remote host exited {code}")
-    else:
-        reporter.phase("session").outcome(started)
-    return code
-
-
 def _launch_on_remote_host(
     *,
     allow_partial_migration: bool,
@@ -1019,7 +978,7 @@ def _launch_on_remote_host(
     )
     if "--detached" in (remote_args or []):
         sys.exit(
-            _run_remote_detached(
+            _detached_launch.run_remote(
                 ["ssh", "-T", *ssh_args[2:], f"{remote_shell} -l -c {shlex.quote(remote_cmd)}"],
                 f"{_r_ai_name} running detached on {remote_alias or host}",
                 reporter,
@@ -2608,24 +2567,6 @@ def _create_tmux_session(
     )
 
 
-def _codex_headless(*, detached: bool, running: Path | None, replay_recipe: dict | None, tui_reason: str) -> bool:
-    """Whether a Codex session's script runs it without the terminal UI.
-
-    A new launch decides: detached is headless unless a reason for the terminal UI was given.
-    A live session keeps what its script (``running``) does, and a replay what its recipe records.
-    """
-    if running is not None:
-        try:
-            return _session_script.CODEX_HEADLESS_CHECK in running.read_text(encoding="utf-8")
-        except OSError:
-            return False
-    if replay_recipe is not None:
-        return bool(replay_recipe["options"].get("codex_headless"))
-    if detached and tui_reason:
-        _launch_reporter.active().detail("session", f"Codex keeps its terminal UI: {tui_reason}")
-    return detached and not tui_reason
-
-
 def _do_session_launch(
     engine: str,
     name: str,
@@ -2730,7 +2671,7 @@ def _do_session_launch(
     # on it is a regression that was already fixed once. So this
     # auto-installs when it can and otherwise prints remediation and continues.
     if not no_direnv:
-        _preflight_direnv(
+        _terminal._preflight_direnv(
             config=config,
             dry_run=dry_run,
             project=project,
@@ -3514,7 +3455,7 @@ def _do_session_launch(
     # the mtime and make the running wrapper exec a pointless reload.
     _sessions_dir = _config.get_xdg_state_home() / "sessions"
     _script_path = str(_sessions_dir / f"{session_id}.sh")
-    codex_headless = engine == "cx" and _codex_headless(
+    codex_headless = engine == "cx" and _detached_launch.codex_headless(
         detached=detached,
         running=Path(_script_path) if existing.returncode == 0 else None,
         replay_recipe=replay_recipe,
