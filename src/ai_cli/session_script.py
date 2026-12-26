@@ -1773,10 +1773,10 @@ def get_engine_script(
         shift
         while (( $# )); do
           case "$1" in
-            --resume|--) break ;;
-            --model) shift; (( $# )) || break ;;
-            --model=*) ;;
-            *) _restart_argv+=("$1") ;;
+            (--resume|--) break ;;
+            (--model) shift; (( $# )) || break ;;
+            (--model=*) ;;
+            (*) _restart_argv+=("$1") ;;
           esac
           shift
         done
