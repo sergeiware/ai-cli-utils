@@ -1,7 +1,6 @@
 """The engine commands' shared options and their dispatch to the ordinary or the chief launch."""
 
 import os
-import shutil
 import sys
 from dataclasses import replace
 
@@ -147,7 +146,7 @@ def _session_command(engine: str):
                         f"    {client.check.fix}",
                     )
                 if reexec:
-                    ai_bin = shutil.which("ai") or "ai"
+                    ai_bin = _config.ai_command()
                     os.environ[_install._LAUNCH_REEXEC_ENV] = "1"
                     if launch_reason:
                         # The continuation is this same launch, so it takes this reason again.

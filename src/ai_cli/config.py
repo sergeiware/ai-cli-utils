@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -747,6 +748,14 @@ def _write_secure_config(config_path: Path, content: str) -> None:
         with contextlib.suppress(FileNotFoundError):
             Path(temp_name).unlink()
         raise
+
+
+def ai_command() -> str:
+    """The ``ai`` to start again: the one on PATH, else the one beside this interpreter.
+
+    A user unit starts ``ai`` by its full path with a PATH that does not hold it.
+    """
+    return shutil.which("ai") or shutil.which("ai", path=str(Path(sys.executable).parent)) or "ai"
 
 
 def get_xdg_state_home() -> Path:
