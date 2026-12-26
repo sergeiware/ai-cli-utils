@@ -110,9 +110,12 @@ The tool installs as a single `ai` command. There is no server component — all
 | `client_checkout.py` | Bring an editable client checkout up to its upstream target before a remote launch |
 | `codex_adopt.py` | Adopt a stopped thread from Codex's local session store |
 | `codex_control.py` | Live Codex slot attestation bridge; delivery remains on the TUI pane |
+| `codex_daemon.py` | Client for a Codex app-server socket, and the shared daemon's address |
 | `codex_display.py` | Pass the verified local graphical session display environment to a Codex child |
+| `codex_headless.py` | Run a detached Codex session on the shared daemon with no terminal UI |
 | `codex_publisher.py` | Launcher side of the Codex notification publisher |
 | `codex_session.py` | Codex session identity: confirmed thread per slot and session name management |
+| `codex_thread_view.py` | Private socket that shows a publisher one thread of the shared daemon |
 | `compact_transport.py` | Resolve the transport used to submit an auto-compact prompt into a session |
 | `configured_command.py` | Cross-platform launcher for user-configured commands |
 | `control_bridge.py` | Shared readiness wait and diagnostics for POSIX slot control bridges |
