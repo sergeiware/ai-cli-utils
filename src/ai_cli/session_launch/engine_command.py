@@ -176,7 +176,7 @@ def _engine_display_name(engine: str) -> str:
 _WINDOWS_NO_TMUX = "no tmux runs here (on Windows: install psmux, or a tmux under WSL/MSYS2/Cygwin)"
 
 
-def _engine_script_from_meta(meta: dict, *, expected_session: str | None = None) -> str:
+def _engine_script_from_meta(meta: dict, *, expected_session: str | None = None, restart_model: str = "") -> str:
     """Regenerate a session's launch script from its persisted metadata.
 
     ``session-meta-<tmux_session>.json`` (written by the wrapper at start) carries
@@ -208,6 +208,7 @@ def _engine_script_from_meta(meta: dict, *, expected_session: str | None = None)
         agy_args=meta.get("agy_args"),
         agy_confined=bool(meta.get("agy_confined", False)),
         claude_args=meta.get("claude_args"),
+        restart_model=restart_model,
         codex_args=meta.get("codex_args"),
         codex_headless=bool(meta.get("codex_headless", False)),
         pi_provider=meta.get("pi_provider", "openai-codex"),

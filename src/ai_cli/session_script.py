@@ -499,6 +499,7 @@ def get_engine_script(
     launch_log_path: str | None = None,
     probe: bool = False,
     probe_repo: Path | None = None,
+    restart_model: str = "",
 ) -> str:
     from . import agy_session as _agy_session
 
@@ -1784,6 +1785,20 @@ def get_engine_script(
       fi
     # END CODEX DISPLAY
     # BEGIN PINNED RESTART exec
+      if ${{_restart_requested:-false}} && [[ -n "${{_restart_model:-}}" && "$1" == claude && "${{2:-}}" != attach ]]; then
+        local -a _restart_argv=(claude --model "$_restart_model")
+        shift
+        while (( $# )); do
+          case "$1" in
+            (--resume|--) break ;;
+            (--model) shift; (( $# )) || break ;;
+            (--model=*) ;;
+            (*) _restart_argv+=("$1") ;;
+          esac
+          shift
+        done
+        set -- "${{_restart_argv[@]}}" "$@"
+      fi
       if ${{_restart_event_completion:-false}}; then
         set -- {shlex.quote(sys.executable)} -m ai_cli.main internal restart-exec "$tmux_session" "$@"
       fi
@@ -2308,6 +2323,7 @@ with open(path, 'w') as f:
 
     # BEGIN PINNED RESTART resolution
       _restart_requested=false
+      _restart_model={shlex.quote(restart_model)}
       _restart_event_completion=false
       bg_target=""
       _restart_fenced=false
