@@ -27,8 +27,9 @@ daemon is reached over a Unix socket.
 - `--detached` means headless. `-y`/`--tui REASON` with it keeps the terminal UI, and the reason
   goes to the launch log.
 - `[codex.headless] enabled = false` turns the default off. It is read at every start.
-- A restart, a boot relaunch or a reattach keeps the mode in the session's metadata
-  (`codex_headless`), so a terminal session is not changed under the person who uses it.
+- A live session keeps the mode its script was started with, and a restart or a boot relaunch the
+  mode its launch recipe records (`codex_headless`), so a terminal session is not changed under the
+  person who uses it.
 - Before each start the session script runs `ai internal codex-headless-check`. When the daemon does
   not answer, or the launch carries an option only the terminal UI takes, it prints the reason
   and the script starts the terminal UI exactly as an attached launch does.
@@ -72,8 +73,8 @@ The daemon serves every session, so a command that a thread runs inherits the da
 environment. The driver sets the session's own variables for its thread through
 `shell_environment_policy.set`: the `AI_` and `BEADS_` families, the tmux pane, the virtual
 environment, `PATH` and a few single names. A thread's configuration is stored and can be shown by
-a client, so a variable whose name suggests a secret is never passed. Hooks do not get these
-variables: Codex starts them with the daemon's environment, and they have to find the session from
+a client, so a variable whose name suggests a secret, a URL that carries a password and the
+launcher's own `AI_CLI_` variables are never passed. Hooks do not get these variables: Codex starts them with the daemon's environment, and they have to find the session from
 the `session_id` in their input.
 
 ## The notification publisher's view
