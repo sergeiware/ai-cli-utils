@@ -502,13 +502,13 @@ def test_given_the_check_refused_when_the_script_launches_then_no_empty_argument
 def test_a_new_launch_decides_and_a_running_or_replayed_session_keeps_its_mode(
     tmp_path, detached, reason, running, recipe, expected
 ):
-    from ai_cli.session_launch import launch
+    from ai_cli.session_launch.detached import codex_headless as decide
 
     script = None
     if running is not None:
         script = tmp_path / "session.sh"
         script.write_text(_script(codex_headless=running), encoding="utf-8")
-    chosen = launch._codex_headless(
+    chosen = decide(
         detached=detached,
         running=script,
         replay_recipe=None if recipe is None else {"options": recipe},
