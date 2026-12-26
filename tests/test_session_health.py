@@ -704,7 +704,7 @@ def stub_check_world(monkeypatch, tmp_path, read):
     for gate in ("managed_gate", "boot_recipe_gate", "activation_gate", "descendants_gate"):
         monkeypatch.setattr(restart, gate, lambda *args: None)
     monkeypatch.setattr(restart, "idle_gate", lambda record, rows, settings: None)
-    monkeypatch.setattr(restart, "context_gate", lambda rows, settings: True)
+    monkeypatch.setattr(restart, "context_gate", lambda *args: True)
     monkeypatch.setattr(restart, "transcript_path", lambda record: tmp_path / "transcript.jsonl")
     monkeypatch.setattr(restart, "transcript_tail", read)
     monkeypatch.setattr(restart, "_pane", lambda record: ("session", "%1"))

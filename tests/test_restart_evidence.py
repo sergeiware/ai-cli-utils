@@ -364,14 +364,12 @@ def test_given_ac_f2_wrapped_server_when_identity_differs_then_background_refuse
         ("user-project", 0, True),
         ("project", 0, True),
         ("project", 60, True),
-        ("project", 61, False),
+        ("project", 61, True),
         ("project", -1, False),
         ("project", None, False),
     ],
 )
-def test_given_wrapped_mcp_when_birth_and_config_checked_then_only_startup_server_allowed(
-    mcp_tree, location, delay, allowed
-):
+def test_given_wrapped_mcp_with_args_when_checked_then_birth_cannot_precede_agent(mcp_tree, location, delay, allowed):
     command = mcp_tree.home / ".claude" / "bin" / "notifier"
     servers = {"mcpServers": {"notifier": {"command": str(command), "args": ["mcp-adapter"]}}}
     path = mcp_tree.cwd / ".mcp.json" if location == "project" else mcp_tree.home / ".claude.json"
