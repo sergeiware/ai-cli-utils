@@ -28,6 +28,7 @@ from . import output as _out
 from . import tmux_binary
 from .git_repair import _git_env, pull_rebase_autostash, self_update_checkout_refusal, unmerged_paths
 from .output import Tag
+from .worktree_source import linked_worktree_refusal
 
 
 def _find_aicli_project_path(config: dict) -> "Path | None":
@@ -60,6 +61,13 @@ def _find_aicli_project_path(config: dict) -> "Path | None":
         if re.search(r'^name\s*=\s*["\'](?:flok-cli|ai-cli-utils)["\']', content, re.MULTILINE):
             return cwd
     return None
+
+
+def _worktree_source_refusal(config: dict, project_path: Path) -> str | None:
+    """:func:`linked_worktree_refusal`, unless the user chose this checkout as the source."""
+    venv = _running_uv_tool_venv()
+    chosen = config.get("deploy", {}).get("project_path") or (venv is not None and _install_is_editable(venv))
+    return None if chosen else linked_worktree_refusal(project_path)
 
 
 def _deploy_cc_config_files(project_path: Path) -> None:
@@ -401,6 +409,9 @@ def _auto_update_if_stale(config: dict, *, check: _InstallCheck | None = None) -
     if changed_source is None:
         return False
     project_path, fingerprint = changed_source
+    if refusal := _worktree_source_refusal(config, project_path):
+        _launch_reporter.active().warning("update", f"skipping auto-update: {refusal}")
+        return False
     # The stamp below is written only after the install has succeeded, so a host
     # whose update keeps failing is never remembered as current -- the latch that
     # left one build host five days behind. The cost of that correctness is the
@@ -900,7 +911,7 @@ def _do_update_or_deploy(force_reinstall: bool, config: dict, quiet: bool = Fals
         )
         sys.exit(1)
     started = time.monotonic()
-    if refusal := self_update_checkout_refusal(project_path):
+    if refusal := _worktree_source_refusal(config, project_path) or self_update_checkout_refusal(project_path):
         _out.error(Tag.UPDATE, "update", refusal)
         sys.exit(1)
     # Restore pyproject.toml before pull — it may be dirty from an interrupted previous update
