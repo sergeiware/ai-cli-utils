@@ -71,6 +71,7 @@ _OWNER_READS = frozenset(
         "plugin/read",
         "plugin/skill/read",
         "mcpServerStatus/list",
+        "mcpServer/resource/read",
         "collaborationMode/list",
         "experimentalFeature/list",
         "permissionProfile/list",
