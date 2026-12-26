@@ -730,7 +730,7 @@ def _run_remote_detached(command: list[str], started: str, reporter: LaunchRepor
     if shutil.which(command[0]) is None:
         reporter.error("transport", _remote_launch._missing_ssh_message(command[0]))
         return 127
-    code = subprocess.run(command, stdin=subprocess.DEVNULL, check=False).returncode
+    code = _out.run_relayed(_out.Tag.LAUNCH, "remote", command, stdin=subprocess.DEVNULL).returncode
     if code:
         reporter.error("transport", f"the detached launch on the remote host exited {code}")
     else:
