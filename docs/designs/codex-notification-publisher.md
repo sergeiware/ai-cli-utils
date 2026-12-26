@@ -68,8 +68,8 @@ descendant of the wrapper.
 
 ## The contract
 
-Each phase runs `<command> <phase>` as a descendant of the session script: begin, running and
-reconcile under the launch trampoline, enroll, refresh and finish under the monitor. The child gets one UTF-8
+Each phase runs `<command> <phase>` as a descendant of the session script: begin, running,
+reconcile and launch under the launch trampoline, enroll, refresh and finish under the monitor. The child gets one UTF-8
 JSON object on stdin, at most 16384 bytes encoded; a larger request is never sent. It starts
 in its own process group. When `timeout_ms` passes, the launcher kills that whole group and
 reaps the child. The child prints one JSON object on stdout with exactly these keys:
@@ -111,6 +111,7 @@ Requests, all with `schemaVersion` 1:
 | begin | `sessionName`, `launcherRunGeneration`, `wrapperPid`, `worktreeRoot`, `cwd`, `repoRoot`, `tmuxSession`, `paneId` |
 | running, enroll, refresh | `recordId`, `enginePid` |
 | finish | `recordId` |
+| launch | `enginePid` |
 | reconcile | `launcherRunGeneration`, `wrapperPid` |
 
 `launcherRunGeneration` is the supervisor's run generation (`AI_CLI_RUN_GENERATION`).
@@ -118,6 +119,14 @@ Requests, all with `schemaVersion` 1:
 every phase child and the engine descend from it. `tmuxSession` and `paneId` are empty outside
 tmux. `worktreeRoot` is the checkout's top level and `repoRoot` the main checkout (the parent
 of git's common directory); outside git both are the working directory.
+
+**launch** is the one phase of a terminal session that does not attach. When begin or running was not
+accepted, or no phase ran because this generation has none to run, the trampoline calls it just
+before it becomes Codex, so `enginePid` is its own pid. A publisher can then tell which run a
+later request comes from. The launcher waits at most 8 seconds and ignores the answer: Codex
+starts either way, and a publisher that does not know the phase refuses it.
+An unattached headless session has a shared daemon and its trampoline becomes a thread driver,
+not that daemon. It is not announced by this phase; identifying it needs a separate proof.
 
 ## The sequence
 

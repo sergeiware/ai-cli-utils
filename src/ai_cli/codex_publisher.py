@@ -32,7 +32,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import portalocker
@@ -57,6 +57,7 @@ HEARTBEAT_SECONDS = 30
 NOTICE = "Codex notifications are unavailable for this session"
 _POLL_SECONDS = 0.2
 _ENROLL_POLL_SECONDS = 1.0
+LAUNCH_TIMEOUT_MS = 8000
 _RETRY_DELAYS = (1, 2, 4)
 _PENDING_REASONS = {
     "begin": ("registry-busy",),
@@ -543,6 +544,18 @@ def attach(
         },
     )
     return [settings.remote_flag, f"unix://{socket_path}"]
+
+
+def announce_unattached() -> None:
+    """Tell the publisher that this process becomes a Codex without an attached publisher.
+
+    The publisher's tool can then still tell which run it is looking at. The answer changes
+    nothing here: Codex starts either way, and a publisher without the phase refuses it.
+    """
+    if sys.platform == "win32" or (settings := load_settings(report=False)) is None:
+        return
+    settings = replace(settings, timeout_ms=min(settings.timeout_ms, LAUNCH_TIMEOUT_MS))
+    run_phase(settings, "launch", {"schemaVersion": SCHEMA_VERSION, "enginePid": os.getpid()})
 
 
 def _read_handoff(path: Path) -> dict | None:
