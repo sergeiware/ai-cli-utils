@@ -1197,8 +1197,10 @@ def test_given_large_checked_transcript_when_read_races_an_append_then_retries_f
     event_world, monkeypatch, command, keeps_growing
 ):
     world = event_world
-    monkeypatch.setenv("APPDATA", str(world.root / "config"))
     config_file = Path(config.config_file_text())
+    if sys.platform == "win32":
+        config_file = world.root / "retry" / "config.toml"
+        monkeypatch.setattr(config, "config_file_text", lambda: str(config_file))
     config_file.parent.mkdir(parents=True, exist_ok=True)
     config_file.write_text("[retry.restart_transcript]\nattempts = 3\ndelay_seconds = 0.125\n", encoding="utf-8")
     padding = b'{"type":"progress","isSidechain":true,"content":"' + b"x" * 4096 + b'"}\n'
