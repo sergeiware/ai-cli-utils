@@ -2089,6 +2089,15 @@ delay_seconds = 0.2
 max_delay_seconds = 0.2
 jitter = 0.0
 max_total_seconds = 2
+
+[retry.restart_mcp_allowlist]
+timeout_seconds = 0.25
+growth = 1.0
+max_timeout_seconds = 0.25
+delay_seconds = 0.2
+max_delay_seconds = 0.2
+jitter = 0.0
+max_total_seconds = 2
 ```
 
 Restart checks and actions share the transcript ledger. If the transcript grows during
