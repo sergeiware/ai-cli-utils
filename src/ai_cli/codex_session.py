@@ -50,6 +50,7 @@ SCHEMA_VERSION = 2
 PROVEN_VERSIONS = {"0.169.0", "0.171.0", "0.172.0"}
 CLIENT_VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)+")
 HOOK_COMMAND = "ai internal codex-session-confirm"
+HEADLESS_FLAG = "--headless"
 HOOK_DECLARATION = 'hooks.SessionStart=[{hooks=[{type="command",command=' + json.dumps(HOOK_COMMAND) + "}]}]"
 SLOT_RECORD_ENV = "AI_CLI_CODEX_SLOT_RECORD"
 LAUNCH_TOKEN_ENV = "AI_CLI_CODEX_LAUNCH_TOKEN"
@@ -464,11 +465,15 @@ def confirm(path: Path, token: str, event: object) -> None:
 
 
 def confirm_from_environment(args: list[str]) -> int:
-    """Read hook identity privately; report refusals without exception contents."""
+    """Read hook identity privately; report refusals without exception contents.
+
+    ``--headless`` leaves the registration to the session's publisher: the driver's confirm
+    child has no Codex process above it, so a registration from here is always refused."""
+    headless = args == [HEADLESS_FLAG]
     try:
         record = os.environ.get(SLOT_RECORD_ENV)
         token = os.environ.get(LAUNCH_TOKEN_ENV)
-        if args or not record or not token:
+        if (args and not headless) or not record or not token:
             raise IdentityError("missing Codex launch environment")
         event = json.load(sys.stdin)
         deadline = time.monotonic() + ATTACHED_ENROLL_WAIT_SECONDS
@@ -486,9 +491,10 @@ def confirm_from_environment(args: list[str]) -> int:
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, portalocker.LockException):
         output.error(output.Tag.SESSION, "session", "Codex identity unknown: launch confirmation refused.")
         return 1
-    from .session_register import register
+    if not headless:
+        from .session_register import register
 
-    register("codex")
+        register("codex")
     from .session_run_state import announce_session_id
 
     announce_session_id(os.environ.get("AI_SESSION_NAME", ""), "codex", event["session_id"])

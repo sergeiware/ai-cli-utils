@@ -2541,7 +2541,7 @@ Machine-to-machine actions the session scripts, hooks and remote launches run. T
 | `ai internal codex-headless-check [codex_args...]` | Exit 0 when a detached Codex session can run without its terminal UI, else say why not |
 | `ai internal codex-hook-contract` | Print the Codex hook contract this build expects, as JSON |
 | `ai internal codex-publisher monitor <tmux_session> <wrapper_pid> <launch_id>` | Run the Codex notification publisher for one session wrapper |
-| `ai internal codex-session-confirm` | Confirm a Codex session from its hook, reading the identity from the environment |
+| `ai internal codex-session-confirm [--headless]` | Confirm a Codex session from its hook, reading the identity from the environment |
 | `ai internal deliver-resume-prompt <tmux_session> <background_id> <prompt_file>` | Send a resume prompt file to a background session |
 | `ai internal emit <tag> <info\|warning\|error> <operation> <terminal\|plain> <text>` | Print one tagged output line for a session script, also written to its launch log |
 | `ai internal finish-migrations <tmux_session> <ai_name>` | Finish the recorded migrations to a session as it restarts |

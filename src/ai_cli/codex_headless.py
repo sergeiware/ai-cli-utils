@@ -31,7 +31,7 @@ from . import codex_daemon, output
 from . import config as _config
 from .atomic_file import replace_file, write_private
 from .codex_daemon import Client, DaemonLost, Refused
-from .codex_session import _take_prompt, write_pane_binding
+from .codex_session import HEADLESS_FLAG, _take_prompt, write_pane_binding
 from .launch_permissions import SESSION_NAME_ENV
 from .output import Tag, Untagged
 
@@ -354,6 +354,7 @@ class Session:
             "ai_cli.main",
             "internal",
             "codex-session-confirm",
+            HEADLESS_FLAG,
             stdin=asyncio.subprocess.PIPE,
         )
         try:

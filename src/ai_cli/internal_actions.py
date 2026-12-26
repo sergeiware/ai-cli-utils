@@ -41,7 +41,7 @@ INTERNAL_ACTIONS: dict[str, InternalAction] = {
         "Run the Codex notification publisher for one session wrapper",
     ),
     "codex-session-confirm": InternalAction(
-        "", "Confirm a Codex session from its hook, reading the identity from the environment"
+        "[--headless]", "Confirm a Codex session from its hook, reading the identity from the environment"
     ),
     "deliver-resume-prompt": InternalAction(
         "<tmux_session> <background_id> <prompt_file>", "Send a resume prompt file to a background session"
