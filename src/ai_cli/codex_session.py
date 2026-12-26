@@ -852,12 +852,15 @@ def _publisher_attach(slot: str, config: str, server_config: Sequence[str] = ())
     try:
         name = os.environ.get(SESSION_NAME_ENV, "").strip() or slot
         attached = attach(launch, slot, name, config, server_config)
-        if attached is None:
-            announce_unattached()
-        return attached
     except (OSError, ValueError) as exc:
         output.warning(output.Tag.SESSION, "notify", f"Codex notifications are unavailable for this session: {exc}")
-        return None
+        attached = None
+    if attached is None:
+        try:
+            announce_unattached()
+        except (OSError, ValueError) as exc:
+            output.warning(output.Tag.SESSION, "notify", f"Codex notifications are unavailable for this session: {exc}")
+    return attached
 
 
 def _flags_cache_dir() -> Path:

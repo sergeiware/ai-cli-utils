@@ -1283,6 +1283,32 @@ def test_given_a_publisher_configured_when_bare_launching_ai_cx_then_no_phase_is
     assert _phases(attach_env) == []
 
 
+@pytest.mark.parametrize("error", [OSError("state unavailable"), ValueError("invalid state")])
+def test_given_attach_error_when_launching_then_unattached_run_is_announced(monkeypatch, error):
+    """The launch boundary must announce even when attachment raises before returning."""
+    from ai_cli import codex_publisher, codex_session
+
+    monkeypatch.setenv(PUBLISHER_ENV, "123:launch-1")
+    with (
+        patch.object(codex_publisher, "attach", side_effect=error),
+        patch.object(codex_publisher, "announce_unattached") as announce,
+    ):
+        assert codex_session._publisher_attach(SESSION, HOOK_DECLARATION) is None
+    announce.assert_called_once_with()
+
+
+@pytest.mark.parametrize("error", [OSError("publisher unavailable"), ValueError("invalid config")])
+def test_given_announcement_error_when_launching_then_unattached_launch_continues(monkeypatch, error):
+    from ai_cli import codex_publisher, codex_session
+
+    monkeypatch.setenv(PUBLISHER_ENV, "123:launch-1")
+    with (
+        patch.object(codex_publisher, "attach", return_value=None),
+        patch.object(codex_publisher, "announce_unattached", side_effect=error),
+    ):
+        assert codex_session._publisher_attach(SESSION, HOOK_DECLARATION) is None
+
+
 @pytest.mark.parametrize(
     "answer",
     [
