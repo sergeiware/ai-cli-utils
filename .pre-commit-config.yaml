@@ -15,8 +15,6 @@
 
 default_stages: [pre-commit]
 
-exclude: ^\.beads/
-
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -42,7 +40,7 @@ repos:
     hooks:
       - id: markdownlint-cli2
         args: [--fix]
-        exclude: ^(\.claude/|\.githooks/|node_modules/|docs/research/)
+        exclude: ^(\.githooks/|node_modules/|docs/research/)
 
 
   # ── Python: ruff (check, report-only + format) ───────────────────────────
@@ -65,12 +63,12 @@ repos:
       # instead: `uv run ruff check --fix src/ tests/` as its own commit. The hook
       # still FAILS on a violation, so nothing unlinted can land.
       - id: ruff-check
-        exclude: ^(\.githooks/|scripts/(check_ruff_version_sync|classify_export_manifest|comment_ratchet|export_conversations|pr_task_link|select_tests|session-broker)\.py$)
+        exclude: ^(\.githooks/|scripts/(check_ruff_version_sync|classify_export_manifest|comment_ratchet|export_conversations|frontend_standard_gate|pr_task_link|select_tests|session-broker)\.py$)
       # ruff-format keeps its rewrite: formatting is not rule-set-scoped, so
       # widening `select` cannot change what it does. Its diff is also whitespace
       # only, which is why the same argument does not apply here.
       - id: ruff-format
-        exclude: ^(\.githooks/|scripts/(check_ruff_version_sync|classify_export_manifest|comment_ratchet|export_conversations|pr_task_link|select_tests|session-broker)\.py$)
+        exclude: ^(\.githooks/|scripts/(check_ruff_version_sync|classify_export_manifest|comment_ratchet|export_conversations|frontend_standard_gate|pr_task_link|select_tests|session-broker)\.py$)
 
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
