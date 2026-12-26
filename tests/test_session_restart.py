@@ -1315,6 +1315,8 @@ os._exit(0)
     with owned_process(
         [direct_python, "-c", script, str(dies)], stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as child:
+        child_input, child_output = child.stdin, child.stdout
+        assert child_input is not None and child_output is not None
         birth = psutil.Process(child.pid).create_time()
         request = {
             "request_id": "test-request",
@@ -1339,8 +1341,9 @@ os._exit(0)
         monkeypatch.setattr(restart, "_launch_path", lambda *args: marker)
         # Use the same supervisor birth helper as the restart actor.
         identity = restart.probe_for().capture_identity(os.getpid())
+        assert identity is not None
         request["supervisor_identity"] = {"backend": identity.backend, "marker": identity.marker}
-        child.stdin.write(
+        child_input.write(
             json.dumps(
                 {
                     "request_id": request["request_id"],
@@ -1351,18 +1354,18 @@ os._exit(0)
             ).encode()
             + b"\n"
         )
-        child.stdin.flush()
+        child_input.flush()
         # Wait for the receipt before the bounded read starts: interpreter startup on a
         # loaded host must not consume the short unauthenticated read budget.
-        receipt = child.stdout.readline()
+        receipt = child_output.readline()
         connection = MagicMock()
-        connection.recv.side_effect = lambda size: receipt if size > 1 else child.stdout.read(size)
+        connection.recv.side_effect = lambda size: receipt if size > 1 else child_output.read(size)
         listener = MagicMock()
         listener.accept.return_value = (connection, ("127.0.0.1", 12345))
 
         def wait_eof(connection):
-            child.stdin.write(b"close\n")
-            child.stdin.flush()
+            child_input.write(b"close\n")
+            child_input.flush()
             if dies:
                 assert child.wait(timeout=20) == 0
             return True
@@ -1372,11 +1375,12 @@ os._exit(0)
             listener, request, {"relaunch_timeout_seconds": 20}, wait_eof=authenticated_wait
         )
         authenticated_wait.assert_called_once_with(connection)
+        assert report is not None
         assert report["reason"] == ("verification-failed" if dies else "started")
         if not dies:
             assert child.poll() is None
-            child.stdin.write(b"exit\n")
-            child.stdin.flush()
+            child_input.write(b"exit\n")
+            child_input.flush()
             assert child.wait(timeout=scaled(5)) == 0
 
 
@@ -3061,6 +3065,89 @@ def context_row():
             "usage": {"input_tokens": 17_600, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 100_000},
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("evidence", "override", "allowed"),
+    [
+        ("request", 0, True),
+        ("compaction", 0, True),
+        ("different-model", 0, False),
+        ("different-model-compaction", 0, False),
+        ("sidechain", 0, False),
+        ("exact-limit", 0, False),
+        ("request", 200_000, False),
+        ("request", 2_000_000, True),
+    ],
+)
+def test_given_transcript_context_usage_when_checked_then_only_current_model_proves_window(
+    world, evidence, override, allowed
+):
+    current = world.rows[0]
+    current["message"]["usage"]["input_tokens"] = 300_000 if override == 2_000_000 else 150_000
+    historical = {
+        **current,
+        "message": {
+            **current["message"],
+            "id": "earlier-turn",
+            "usage": {"input_tokens": 10_000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 190_001},
+        },
+    }
+    if evidence.startswith("different-model"):
+        historical["message"]["model"] = "claude-sonnet-5"
+    if evidence == "sidechain":
+        historical["isSidechain"] = True
+    if evidence == "exact-limit":
+        historical["message"]["usage"]["cache_read_input_tokens"] = 190_000
+    world.rows.insert(0, historical)
+    if evidence.endswith("compaction"):
+        historical["message"]["usage"]["cache_read_input_tokens"] = 190_000
+        world.rows.insert(
+            1, {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"preTokens": 200_001}}
+        )
+    world.settings["restart_session"]["context_window_tokens"] = override
+    world.write()
+
+    code, report, _ = world.cli("--restart-check", SESSION_ID)
+    assert code == (0 if allowed else 1), report
+    assert report["gates"]["context"] == ("PASS" if allowed else "context")
+
+
+@pytest.mark.parametrize("mode", ["--restart-check", "-X"])
+def test_given_high_context_without_proof_when_restart_refuses_then_suggests_extended_model(world, mode):
+    world.rows[0]["message"]["usage"]["input_tokens"] = 150_000
+    world.write()
+
+    code, report, _ = world.cli(mode, SESSION_ID)
+    assert code == 1
+    assert "relaunch the session with the [1m] model suffix" in report.get("remedy", "")
+    assert not world.signals
+
+
+def test_given_verified_usage_when_the_ledger_tail_rolls_then_proof_still_applies(world, monkeypatch):
+    monkeypatch.setattr(restart.psutil.Process, "create_time", lambda self: 1)
+    monkeypatch.setattr(restart, "TAIL_LIMIT", 800)
+    world.rows[0]["message"]["usage"]["input_tokens"] = 200_001
+    world.write()
+    code, report, _ = world.cli("--restart-check", SESSION_ID)
+    assert code == 1 and report["gates"]["context"] == "context"
+
+    compacted = [
+        {"type": "user", "message": {"content": "x" * 650}},
+        {"type": "system", "subtype": "turn_duration", "pendingBackgroundAgentCount": 0},
+        {
+            "type": "system",
+            "subtype": "compact_boundary",
+            "compactMetadata": {"trigger": "manual", "postTokens": 90_000},
+        },
+        {"type": "user", "isCompactSummary": True, "message": {"content": "Compacted session"}},
+    ]
+    with world.transcript.open("a", encoding="utf-8") as output:
+        for row in compacted:
+            output.write(json.dumps(row) + "\n")
+
+    code, report, _ = world.cli("--restart-check", SESSION_ID)
+    assert code == 0 and report["gates"]["context"] == "PASS", report
 
 
 @pytest.fixture

@@ -548,6 +548,7 @@ def test_given_pi_bare_launch_without_resume_flag_when_launching_then_opens_it_b
     with (
         patch("ai_cli.pi_session.provider_requires_model", return_value=False),
         patch("ai_cli.pi_session.session_id_for", return_value="pi-id"),
+        patch("ai_cli.pi_adopt.find_live_pi_pids", return_value=[]),
     ):
         command = _bare_engine_command("p", NAME, Path.cwd(), None, "--no-sandbox", [])
 

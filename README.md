@@ -663,7 +663,8 @@ user, project and local Claude Code settings, without changing those files.
 Unknown evidence refuses. Every transcript record is scanned in 64 KiB chunks;
 a temporary disk-backed ledger matches background launches and completions across
 the entire history. Only the last 8 MiB of complete main-chain records are retained
-for turn, compaction and context checks. Missing tail evidence still refuses.
+for turn, compaction and context checks. The ledger also retains extended-window
+usage evidence by model. Missing tail evidence still refuses.
 An individual record over 8 MiB, an incomplete or malformed record, a read failure,
 a changing file, or an unmatched launch refuses with `background-work`. There is
 no history size limit. Temporary ledger files are removed after the scan.
@@ -680,14 +681,19 @@ compaction. Missing usage and unknown model windows do not count as zero.
 `context_window_tokens` wins over all session window evidence. Otherwise, `[1m]` on
 the client's `--model` option or the latest main-chain assistant usage row's
 `requestedModel` selects 1,000,000 when the answering model belongs to the same
-non-haiku family. This includes aliases such as `opus[1m]`. Without that evidence, a
-matching `requestedModel` without the tag selects the base table window (200,000
-for known models), even when `message.model` has `[1m]`.
+non-haiku family. This includes aliases such as `opus[1m]`. A matching `requestedModel`
+without the tag selects the base table window (200,000 for known models), even when
+`message.model` has `[1m]`.
 Provider prefixes through the last `anthropic.` and trailing Bedrock `-v<digits>:<digits>`
 versions are stripped when comparing bases and looking up windows. A malformed or
 mismatched request is ignored: fall back to a `[1m]` suffix on `message.model`
-(known non-haiku models only), then the model table. With no session or table
-evidence, set an explicit override. The status line assumes 1,000,000 for the Claude 5 family, so
+(known non-haiku models only), then the model table. The session's transcript can
+raise a 200,000 window to 1,000,000 when an earlier request for the current model,
+or a compaction immediately following requests for that model, used more than
+200,000 context tokens. A pinned restart carries forward the `[1m]` suffix for a
+tagged or proven model. If the base window blocks restart, relaunch the session
+with the `[1m]` model suffix. With no session or table evidence, set an explicit
+override. The status line assumes 1,000,000 for the Claude 5 family, so
 its percentage can differ from this gate's. A manual compaction passes only
 through the percentage gate.
 
