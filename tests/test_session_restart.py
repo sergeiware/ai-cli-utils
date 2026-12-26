@@ -2200,6 +2200,61 @@ def test_given_locked_session_when_checked_then_all_gate_verdicts_reported(world
     assert not world.signals and not world.injected
 
 
+@pytest.mark.parametrize(
+    ("kind", "delay", "allowed"),
+    [
+        ("certified", 61, True),
+        ("configured", 61, True),
+        ("unknown", 61, False),
+        ("argumentless", 61, False),
+        ("argumentless", 60, True),
+        ("certified", -1, False),
+        ("configured", -1, False),
+    ],
+)
+def test_given_live_child_when_check_runs_then_server_identity_and_birth_determine_verdict(world, kind, delay, allowed):
+    program = world.cwd / "example-tool"
+    program.touch()
+    argument = "example-argument"
+    argv = [str(program), argument]
+    if kind == "certified":
+        directory = config.get_xdg_config_home() / "restart-session.d"
+        directory.mkdir(parents=True)
+        fixture = Path(__file__).parent / "fixtures" / "restart_mcp_servers.toml"
+        allowlist = fixture.read_text(encoding="utf-8").replace("/opt/example", world.cwd.as_posix())
+        for filename in ("python", "notifier.py", "node", "tool.js"):
+            (world.cwd / filename).touch()
+        (directory / "mcp-servers.toml").write_text(allowlist, encoding="utf-8")
+        program = world.cwd / "python"
+        argv = [program.as_posix(), "-P", (world.cwd / "notifier.py").as_posix(), "mcp-adapter"]
+    elif kind != "unknown":
+        args = [argument] if kind == "configured" else []
+        (world.cwd / ".mcp.json").write_text(
+            json.dumps({"mcpServers": {"example": {"command": str(program), "args": args}}}), encoding="utf-8"
+        )
+    started = restart.psutil.Process(world.record["pid"]).create_time()
+    world.children.append(
+        SimpleNamespace(
+            pid=123,
+            ppid=lambda: world.record["pid"],
+            create_time=lambda: started + delay,
+            cmdline=lambda: argv,
+            exe=lambda: str(program),
+        )
+    )
+
+    code, report, err = world.cli("--restart-check", SESSION_ID)
+
+    assert code == (0 if allowed else 1)
+    assert report["gates"]["background-descendants"] == ("PASS" if allowed else "background-work")
+    if not allowed:
+        assert "unclassified live descendant" in report["detail"]
+        assert program.name in report["detail"]
+        assert str(program) not in report["detail"]
+        assert all(arg not in json.dumps(report) + err for arg in argv[1:])
+    assert not world.signals and not world.injected
+
+
 def test_given_cooldown_when_second_restart_then_refusal(world):
     world.settings["restart_session"]["cooldown_seconds"] = 3600
     outcome = world.cli("-X", SESSION_ID)

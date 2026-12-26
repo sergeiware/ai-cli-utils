@@ -915,10 +915,12 @@ complete TOML contract example is in
 [tests/fixtures/restart_mcp_servers.toml](tests/fixtures/restart_mcp_servers.toml);
 its empty-file stamps are placeholders to replace with installation measurements.
 
-Only a matching direct child born from 0 through 60 seconds after the agent is
-allowed as a server root; its own subtree is then allowed. Unknown, late or
-unreadable roots still refuse, as do unfinished transcript tasks. Installing this
-file does not relax registry, background task, turn, context or supervisor gates.
+A matching direct child must be born at or after the agent to qualify as a server
+root. Certified entries and configured commands with arguments can match at any
+age. Configured commands without arguments match only through 60 seconds after
+the agent starts. A matched root's subtree can pass the descendant check. Unknown
+or unreadable roots and unfinished transcript tasks still refuse. An unclassified
+live descendant refusal includes only the program name.
 
 The injection adapter submits `/exit` for `mechanism = "exit"` or unavailable
 signal access. It must preserve the session when background work is reported.

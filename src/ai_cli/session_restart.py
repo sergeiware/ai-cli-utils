@@ -81,6 +81,11 @@ class Refusal(Exception):
         super().__init__(reason)
 
 
+class _UnclassifiedDescendant(Refusal):
+    def __init__(self, program: str):
+        super().__init__("background-work", f"unclassified live descendant: {program!r}")
+
+
 def _object(path: Path) -> dict:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -1148,7 +1153,7 @@ def descendants_gate(pid: int, cwd: Path, session: str | None = None) -> None:
                 server = False
                 if parent == pid and (commands or entries):
                     born = child.create_time()
-                    if _number(started) and _number(born) and 0 <= born - started <= 60:
+                    if _number(started) and _number(born) and born >= started:
                         argv = child.cmdline()
                         matching = [entry for entry in entries if _mcp_runtime_matches(child, argv, [entry])]
                         server = bool(matching)
@@ -1156,7 +1161,7 @@ def descendants_gate(pid: int, cwd: Path, session: str | None = None) -> None:
                             runtimes[child_id] = matching
                         if not server:
                             for command, args in commands:
-                                if _mcp_matches(argv, command, args, cwd):
+                                if (args or born - started <= 60) and _mcp_matches(argv, command, args, cwd):
                                     server = True
                                     break
                 if session and not server and parent not in allowed:
@@ -1185,7 +1190,12 @@ def descendants_gate(pid: int, cwd: Path, session: str | None = None) -> None:
                     del pending[child_id]
                     progress = True
             if not progress:
-                raise Refusal("background-work", "unclassified live descendant")
+                child = next(iter(pending.values()))
+                argv = child.cmdline()
+                program = argv[0] if argv else ""
+                if any(char.isspace() for char in program):
+                    program = child.exe()
+                raise _UnclassifiedDescendant(Path(program).name or "unknown program")
         for root, matching in runtimes.items():
             _mcp_npx_descendants(helpers.get(root, []), matching, cwd)
     # SystemError: psutil on macOS can raise it reading a descendant's argv (sysctl
@@ -2665,6 +2675,7 @@ def _reconcile_failed_request(record: dict, check_lock: Callable[[], None]) -> b
 
 def _check(record: dict, settings: dict, commands: dict) -> dict:
     gates = {}
+    details = []
     cwd = Path(record.get("cwd") or Path.cwd())
 
     rows: list[dict] = []
@@ -2673,6 +2684,8 @@ def _check(record: dict, settings: dict, commands: dict) -> dict:
         rows = record_tail(record)
     except Refusal as exc:
         unreadable = exc
+        if isinstance(exc, _ChangingTranscript):
+            details.append(exc.detail)
 
     def transcript_rows() -> list[dict]:
         if unreadable is not None:
@@ -2691,6 +2704,8 @@ def _check(record: dict, settings: dict, commands: dict) -> dict:
             gates[name] = "PASS"
         except Refusal as exc:
             gates[name] = exc.reason
+            if isinstance(exc, _UnclassifiedDescendant):
+                details.append(exc.detail)
     try:
         gates["context"] = "PASS" if context_gate(transcript_rows(), settings) else "context"
     except Refusal as exc:
@@ -2721,7 +2736,7 @@ def _check(record: dict, settings: dict, commands: dict) -> dict:
     passed = all(value == "PASS" for value in gates.values())
     return _report(
         "ready" if passed else "refused",
-        detail=unreadable.detail if isinstance(unreadable, _ChangingTranscript) else "",
+        detail="; ".join(details),
         gates=gates,
         triggers=trigger_verdicts(record, commands),
         skipped_rows=getattr(rows, "skipped", 0),
