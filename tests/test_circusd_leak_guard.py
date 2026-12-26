@@ -20,6 +20,7 @@ from process_ownership import (
     spawn_owned_sleeper,
     stop_circusd_by_pidfile,
 )
+from process_wait import scaled
 
 from ai_cli import process_manager
 from tests import conftest as suite_conftest
@@ -72,7 +73,7 @@ def test_given_live_daemon_and_child_when_stop_circusd_by_pidfile_runs_then_stop
         pidfile.write_text(f"{proc.pid}\n", encoding="utf-8")
 
         assert stop_circusd_by_pidfile(pidfile) is True
-        proc.wait(timeout=10)
+        proc.wait(timeout=scaled(10))
         assert _pid_is_gone(proc.pid)
         assert _pid_is_gone(child_pid, create_time=child_ct)
         assert not pidfile.exists()
@@ -108,7 +109,7 @@ def test_given_managed_circusd_context_when_body_raises_then_stops_process_by_pi
     try:
         with pytest.raises(RuntimeError, match="boom"):
             _run_failing_body()
-        proc.wait(timeout=10)
+        proc.wait(timeout=scaled(10))
         assert _pid_is_gone(proc.pid)
         assert not pidfile.exists()
     finally:
@@ -219,7 +220,7 @@ def test_given_leaked_circusd_when_sessionfinish_runs_then_reaps_process_and_fai
 
     try:
         suite_conftest._run_sessionfinish_guards(session)
-        leaked.wait(timeout=10)
+        leaked.wait(timeout=scaled(10))
         assert _pid_is_gone(leaked.pid, create_time=float(leaked_handle.create_time()))
         assert session.exitstatus == pytest.ExitCode.TESTS_FAILED
         reporter.write_sep.assert_called_once()
@@ -272,7 +273,7 @@ def test_given_circusd_with_foreign_descendant_when_reap_runs_then_reaps_daemon_
         )
 
         suite_conftest.reap_surviving_pytest_circusd([leak], run_id=run_id)
-        daemon.wait(timeout=10)
+        daemon.wait(timeout=scaled(10))
         assert _pid_is_gone(daemon.pid)
         assert foreign_handle.is_running() and foreign_handle.status() != psutil.STATUS_ZOMBIE
     finally:

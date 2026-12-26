@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from conftest import make_iterm2_config
+from process_wait import scaled
 
 from ai_cli import launch_reporter
 from ai_cli.iterm2 import _iterm2_session_type, _rename_tmux_window
@@ -678,6 +679,8 @@ class TestTrailingIndexParsersAnchorOnHyphen:
         assert start is not None and end is not None, "generated script no longer parses _session_num from ai_name"
         parse = lines[start : end + 1]
         snippet = f"ai_name={shlex.quote(ai_name)}\n" + "\n".join(parse) + '\nprintf "%s" "$_session_num"\n'
-        result = subprocess.run([shell_name, "-c", snippet], capture_output=True, text=True, timeout=10, check=False)
+        result = subprocess.run(
+            [shell_name, "-c", snippet], capture_output=True, text=True, timeout=scaled(10), check=False
+        )
         assert result.returncode == 0, result.stderr
         assert result.stdout == expected

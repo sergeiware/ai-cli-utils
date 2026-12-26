@@ -16,6 +16,7 @@ import click
 import pytest
 from click.testing import CliRunner
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
+from process_wait import scaled
 
 from ai_cli import config, internal_dispatch, main, session_enrol, session_naming, session_script
 from ai_cli import session_registry as registry
@@ -359,7 +360,7 @@ def test_given_concurrent_bulk_runs_when_same_session_is_discovered_then_one_reg
     def inspect(name):
         if not getattr(seen, "waited", False):
             seen.waited = True
-            barrier.wait(timeout=10)
+            barrier.wait(timeout=scaled(10))
         return original(name)
 
     monkeypatch.setattr(session_enrol, "_pane_snapshot", inspect)

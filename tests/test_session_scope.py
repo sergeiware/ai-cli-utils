@@ -18,6 +18,7 @@ from pathlib import Path
 import posix_shell
 import pytest
 from process_ownership import reap, spawn_owned
+from process_wait import scaled
 
 from ai_cli import session_script
 from ai_cli.session_script import get_engine_script
@@ -169,7 +170,7 @@ def test_given_two_sessions_when_each_starts_its_agent_then_each_runs_in_its_own
     assert slices == ["ai_cli-c\\x2dsession\\x2d1.slice", "ai_cli-c\\x2dsession\\x2d2.slice"]
     escape = shutil.which("systemd-escape")
     if escape:
-        shown = subprocess.run([escape, "c-session-1"], capture_output=True, text=True, check=True, timeout=10)
+        shown = subprocess.run([escape, "c-session-1"], capture_output=True, text=True, check=True, timeout=scaled(10))
         assert slices[0] == f"ai_cli-{shown.stdout.strip()}.slice"
 
 
