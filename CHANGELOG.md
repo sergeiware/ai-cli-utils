@@ -11,6 +11,8 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 
 ### Changed
 
+- A new `ai copier-update` pull request closes the older open update pull requests the job opened in the same repository, and `[copier_update.pr_tasks]` can name a task ID to write into its body.
+
 - A launch with a new session name is refused while a stopped or exited session of the same client and repo can be resumed, on this machine or a host group peer, or while the session list cannot be read. The refusal prints each resume command. `-O/--new-session-override "REASON"` starts a new session anyway and records the reason. `[sessions_reuse] busy_command` lets a busy peer's sessions stop blocking.
 
 ### Added
