@@ -5,27 +5,33 @@ response. This contract also guards against accepting Python's bool/int equality
 """
 
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
 from ai_cli.codex_policy_readback import PolicyReadbackError, capture_policy_readback
+
+_WORKSPACE = str(Path("/workspace").resolve())
+_SHARED = str(Path("/shared").resolve())
+_OTHER = str(Path("/other").resolve())
+_ROOT = str(Path("/").resolve())
 
 
 @pytest.fixture
 def readback():
     return {
         "thread": {"id": "thread-1"},
-        "cwd": "/workspace",
+        "cwd": _WORKSPACE,
         "approvalPolicy": "on-request",
         "approvalsReviewer": "user",
         "sandbox": {
             "type": "workspaceWrite",
-            "writableRoots": ["/shared"],
+            "writableRoots": [_SHARED],
             "networkAccess": False,
             "excludeTmpdirEnvVar": True,
             "excludeSlashTmp": True,
         },
-        "runtimeWorkspaceRoots": ["/workspace"],
+        "runtimeWorkspaceRoots": [_WORKSPACE],
         "activePermissionProfile": {"id": "custom", "extends": None},
     }
 
@@ -34,10 +40,10 @@ def readback():
 def permissions_config():
     return {
         "config": {
-            "permissions": {"custom": {"filesystem": {"/shared": "write"}, "network": {"enabled": False}}},
+            "permissions": {"custom": {"filesystem": {_SHARED: "write"}, "network": {"enabled": False}}},
             "default_permissions": "custom",
             "sandbox_mode": "workspace-write",
-            "sandbox_workspace_write": {"network_access": False, "writable_roots": ["/shared"]},
+            "sandbox_workspace_write": {"network_access": False, "writable_roots": [_SHARED]},
             "approval_policy": "on-request",
             "approvals_reviewer": "user",
         }
@@ -62,9 +68,7 @@ def test_given_settings_notification_when_policy_or_environment_changes_then_com
             "approvalsReviewer": readback["approvalsReviewer"],
             "sandboxPolicy": deepcopy(readback["sandbox"]),
             "activePermissionProfile": deepcopy(readback["activePermissionProfile"]),
-            "environments": [
-                {"environmentId": "local", "cwd": readback["cwd"], "runtimeWorkspaceRoots": ["/workspace"]}
-            ],
+            "environments": [{"environmentId": "local", "cwd": readback["cwd"], "runtimeWorkspaceRoots": [_WORKSPACE]}],
         },
     }
     assert baseline.matches_settings_notification(notification, permissions_config, {})
@@ -72,7 +76,7 @@ def test_given_settings_notification_when_policy_or_environment_changes_then_com
     altered["threadSettings"]["sandboxPolicy"]["excludeSlashTmp"] = False
     assert not baseline.matches_settings_notification(altered, permissions_config, {})
     altered = deepcopy(notification)
-    altered["threadSettings"]["environments"][0]["runtimeWorkspaceRoots"] = ["/"]
+    altered["threadSettings"]["environments"][0]["runtimeWorkspaceRoots"] = [_ROOT]
     assert not baseline.matches_settings_notification(altered, permissions_config, {})
     altered = deepcopy(notification)
     altered["threadSettings"]["environments"].append(deepcopy(altered["threadSettings"]["environments"][0]))
@@ -88,10 +92,10 @@ def test_given_settings_notification_when_policy_or_environment_changes_then_com
     ("field", "value"),
     [
         ("thread", {"id": "thread-2"}),
-        ("cwd", "/other"),
+        ("cwd", _OTHER),
         ("approvalPolicy", "never"),
         ("approvalsReviewer", "auto_review"),
-        ("runtimeWorkspaceRoots", ["/"]),
+        ("runtimeWorkspaceRoots", [_ROOT]),
         ("activePermissionProfile", {"id": "different", "extends": None}),
     ],
 )
@@ -105,7 +109,7 @@ def test_given_changed_policy_or_thread_when_compared_then_it_does_not_match(
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("writableRoots", ["/"]), ("networkAccess", True), ("excludeTmpdirEnvVar", False), ("excludeSlashTmp", False)],
+    [("writableRoots", [_ROOT]), ("networkAccess", True), ("excludeTmpdirEnvVar", False), ("excludeSlashTmp", False)],
 )
 def test_given_changed_sandbox_scope_when_compared_then_it_does_not_match(readback, permissions_config, field, value):
     baseline = capture_policy_readback(readback, permissions_config, {})
@@ -219,7 +223,7 @@ def test_given_a_matching_thread_and_no_policy_override_when_turn_is_checked_the
             "input": [{"type": "text", "text": "hello", "text_elements": []}],
             "approvalPolicy": "on-request",
             "approvalsReviewer": "user",
-            "cwd": "/workspace",
+            "cwd": _WORKSPACE,
             "permissions": None,
             "sandboxPolicy": None,
             "runtimeWorkspaceRoots": None,
@@ -231,12 +235,12 @@ def test_given_a_matching_thread_and_no_policy_override_when_turn_is_checked_the
     ("field", "value"),
     [
         ("threadId", "thread-2"),
-        ("cwd", "/other"),
+        ("cwd", _OTHER),
         ("approvalPolicy", "never"),
         ("approvalsReviewer", "auto_review"),
         ("permissions", "custom"),
         ("sandboxPolicy", {"type": "dangerFullAccess"}),
-        ("runtimeWorkspaceRoots", ["/workspace"]),
+        ("runtimeWorkspaceRoots", [_WORKSPACE]),
         ("newPolicyField", None),
     ],
 )
@@ -263,7 +267,7 @@ def test_given_confirmed_full_access_change_when_next_turn_repeats_profile_then_
     notification = {
         "threadId": "thread-1",
         "threadSettings": {
-            "cwd": "/workspace",
+            "cwd": _WORKSPACE,
             "approvalPolicy": "never",
             "approvalsReviewer": "user",
             "sandboxPolicy": {"type": "dangerFullAccess"},
@@ -288,7 +292,7 @@ def test_given_settings_notification_conflicts_with_request_when_reconciled_then
     notification = {
         "threadId": "thread-1",
         "threadSettings": {
-            "cwd": "/workspace",
+            "cwd": _WORKSPACE,
             "approvalPolicy": "never",
             "approvalsReviewer": "user",
             "sandboxPolicy": {"type": "dangerFullAccess"},
@@ -318,7 +322,7 @@ def test_given_full_access_profile_with_read_only_sandbox_when_reconciled_then_i
     notification = {
         "threadId": "thread-1",
         "threadSettings": {
-            "cwd": "/workspace",
+            "cwd": _WORKSPACE,
             "approvalPolicy": "never",
             "approvalsReviewer": "user",
             "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
@@ -341,7 +345,7 @@ def test_given_notification_omits_profile_when_reconciled_then_it_is_rejected(re
     notification = {
         "threadId": "thread-1",
         "threadSettings": {
-            "cwd": "/workspace",
+            "cwd": _WORKSPACE,
             "approvalPolicy": "on-request",
             "approvalsReviewer": "user",
             "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
@@ -361,7 +365,7 @@ def test_given_legacy_sandbox_with_active_profile_when_reconciled_then_it_is_rej
     notification = {
         "threadId": "thread-1",
         "threadSettings": {
-            "cwd": "/workspace",
+            "cwd": _WORKSPACE,
             "approvalPolicy": "on-request",
             "approvalsReviewer": "user",
             "sandboxPolicy": sandbox,

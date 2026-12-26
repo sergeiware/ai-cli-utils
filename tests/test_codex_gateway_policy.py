@@ -2,6 +2,7 @@
 
 import asyncio
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -15,7 +16,7 @@ def _state():
     return (
         {
             "thread": {"id": "thread-1"},
-            "cwd": "/workspace",
+            "cwd": str(Path("/workspace").resolve()),
             "approvalPolicy": "on-request",
             "approvalsReviewer": "user",
             "sandbox": {"type": "readOnly", "networkAccess": False},

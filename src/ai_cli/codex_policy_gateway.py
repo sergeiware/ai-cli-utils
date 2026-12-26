@@ -35,7 +35,7 @@ from .codex_gateway_dispatch import (
 from .codex_gateway_ingress import GatewayIngress, GatewaySocket
 from .codex_gateway_policy import GatewayPolicy
 from .codex_policy_fence import PolicyFence, PolicyFenceError, Readback
-from .codex_policy_readback import capture_policy_readback, sandbox_matches
+from .codex_policy_readback import _is_codex_thread_viz_root, capture_policy_readback, sandbox_matches
 from .output import Tag
 
 _READONLY_SANDBOX = {"type": "readOnly", "networkAccess": False}
@@ -153,7 +153,31 @@ def desired_sandbox_policy(policy: LaunchPolicy, config_result: dict[str, Any]) 
 _sandbox_matches = sandbox_matches
 
 
-def _policy_matches(result: dict[str, Any], desired_sp: dict[str, Any] | None, desired_ap: str | None) -> bool:
+def _sandbox_mode_for_policy(sandbox_policy: dict[str, Any] | None) -> str | None:
+    if not isinstance(sandbox_policy, dict):
+        return None
+    kind = sandbox_policy.get("type")
+    if kind == "readOnly":
+        return "read-only"
+    if kind == "workspaceWrite":
+        return "workspace-write"
+    if kind == "dangerFullAccess":
+        return "danger-full-access"
+    return None
+
+
+def _strip_thread_viz_root(sandbox_policy: dict[str, Any], thread_id: str | None) -> dict[str, Any]:
+    cleaned = deepcopy(sandbox_policy)
+    if cleaned.get("type") == "workspaceWrite" and isinstance(cleaned.get("writableRoots"), list):
+        cleaned["writableRoots"] = [
+            root
+            for root in cleaned["writableRoots"]
+            if not (isinstance(root, str) and _is_codex_thread_viz_root(root, thread_id))
+        ]
+    return cleaned
+
+
+def _policy_matches(result: dict[str, Any], desired_sp: dict[str, Any] | None, desired_ap: Any) -> bool:
     cwd = result.get("cwd") if isinstance(result.get("cwd"), str) else None
     thread = result.get("thread")
     thread_id = thread.get("id") if isinstance(thread, dict) and isinstance(thread.get("id"), str) else None
@@ -237,6 +261,7 @@ class PolicyGatewaySession:
         self._server_requests: set[int | str] = set()
         self._threads: dict[str, _BoundThread] = {}
         self._aux_readonly_threads: dict[str, dict[str, Any]] = {}
+        self._last_owner_choice: tuple[dict[str, Any], Any] | None = None
         self._settings_notify_waiter: tuple[str, asyncio.Future[dict[str, Any]]] | None = None
         self._bind_lock = asyncio.Lock()
         self._outbound: set[asyncio.Task[None]] = set()
@@ -322,15 +347,26 @@ class PolicyGatewaySession:
         config = await self._read_config(response.get("cwd") or bound.cwd)
         return response, config, {}
 
-    async def _enforce_and_bind(self, result: dict[str, Any], *, has_rollout: bool) -> dict[str, Any]:
+    async def _enforce_and_bind(
+        self,
+        result: dict[str, Any],
+        *,
+        has_rollout: bool,
+        desired_sp_override: dict[str, Any] | None = None,
+        desired_ap_override: Any = None,
+    ) -> dict[str, Any]:
         thread = result.get("thread")
         if not isinstance(thread, dict) or not isinstance(thread.get("id"), str) or not thread["id"]:
             raise RuntimeError("engine did not return a thread id")
         thread_id = thread["id"]
         cwd = result.get("cwd") if isinstance(result.get("cwd"), str) else None
         config = await self._read_config(cwd)
-        desired_sp = desired_sandbox_policy(self._policy, config)
-        desired_ap = self._policy.approval_policy
+        desired_sp = (
+            deepcopy(desired_sp_override)
+            if desired_sp_override is not None
+            else desired_sandbox_policy(self._policy, config)
+        )
+        desired_ap = deepcopy(desired_ap_override) if desired_ap_override is not None else self._policy.approval_policy
 
         effective = deepcopy(result)
         rollout_present = has_rollout
@@ -387,15 +423,41 @@ class PolicyGatewaySession:
 
     async def _handle_primary_open(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         forwarded = deepcopy(params)
-        if self._policy.sandbox_mode is not None:
-            forwarded["sandbox"] = self._policy.sandbox_mode
+        desired_sp_override: dict[str, Any] | None = None
+        desired_ap_override: Any = None
+        source_tid = params.get("threadId")
+        if method in {"thread/fork", "thread/resume"} and isinstance(source_tid, str) and source_tid in self._threads:
+            source_rb = self._threads[source_tid].last_readback
+            source_sp = source_rb.get("sandbox")
+            if isinstance(source_sp, dict):
+                desired_sp_override = (
+                    _strip_thread_viz_root(source_sp, source_tid) if method == "thread/fork" else deepcopy(source_sp)
+                )
+            desired_ap_override = deepcopy(source_rb.get("approvalPolicy"))
+        elif method == "thread/start" and self._last_owner_choice is not None:
+            desired_sp_override, desired_ap_override = deepcopy(self._last_owner_choice)
+
+        target_mode = (
+            _sandbox_mode_for_policy(desired_sp_override)
+            if desired_sp_override is not None
+            else self._policy.sandbox_mode
+        )
+        target_ap = desired_ap_override if desired_ap_override is not None else self._policy.approval_policy
+
+        if target_mode is not None:
+            forwarded["sandbox"] = target_mode
             forwarded["permissions"] = None
-        if self._policy.approval_policy is not None:
-            forwarded["approvalPolicy"] = self._policy.approval_policy
+        if target_ap is not None:
+            forwarded["approvalPolicy"] = target_ap
         reply = await self._engine.request(method, forwarded)
         if "error" in reply or not isinstance(reply.get("result"), dict):
             return reply
-        effective = await self._enforce_and_bind(reply["result"], has_rollout=(method == "thread/resume"))
+        effective = await self._enforce_and_bind(
+            reply["result"],
+            has_rollout=(method == "thread/resume"),
+            desired_sp_override=desired_sp_override,
+            desired_ap_override=desired_ap_override,
+        )
         return {"result": effective}
 
     async def _handle_auxiliary_readonly_start(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -546,6 +608,11 @@ class PolicyGatewaySession:
             if method == "thread/settings/update" and owner and bound is not None:
                 async with bound.admission:
                     _generation, reply = await bound.policy.update_settings(bound.policy.generation, params)
+                    if "error" not in reply and isinstance(bound.last_readback.get("sandbox"), dict):
+                        self._last_owner_choice = (
+                            _strip_thread_viz_root(bound.last_readback["sandbox"], bound.thread_id),
+                            deepcopy(bound.last_readback.get("approvalPolicy")),
+                        )
             elif (
                 method == "turn/start"
                 and bound is not None

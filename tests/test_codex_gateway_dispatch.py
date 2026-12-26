@@ -7,6 +7,7 @@ import socket
 import sys
 from copy import deepcopy
 
+import pytest
 from tornado.netutil import Resolver
 from tornado.websocket import websocket_connect
 
@@ -17,6 +18,11 @@ from ai_cli.codex_gateway_ingress import GatewayIngress
 from ai_cli.codex_gateway_policy import GatewayPolicy
 from ai_cli.codex_policy_fence import PolicyFence
 from ai_cli.codex_policy_readback import capture_policy_readback
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Codex policy gateway uses Unix domain socket peer credentials (POSIX only)",
+)
 
 
 async def _connect(path):

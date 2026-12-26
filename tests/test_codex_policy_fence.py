@@ -6,6 +6,7 @@ they do not replace a real engine, transport, or process-identity integration te
 
 import asyncio
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -17,7 +18,7 @@ from ai_cli.codex_policy_readback import capture_policy_readback
 def policy_state():
     response = {
         "thread": {"id": "thread-1"},
-        "cwd": "/workspace",
+        "cwd": str(Path("/workspace").resolve()),
         "approvalPolicy": "on-request",
         "approvalsReviewer": "user",
         "sandbox": {"type": "readOnly", "networkAccess": False},

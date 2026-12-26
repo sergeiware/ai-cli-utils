@@ -6,8 +6,10 @@ import asyncio
 import json
 import os
 import socket
+import sys
 from copy import deepcopy
 
+import pytest
 from tornado.netutil import Resolver
 from tornado.websocket import websocket_connect
 
@@ -15,6 +17,11 @@ from ai_cli.codex_control import identity
 from ai_cli.codex_engine_rpc import EngineRpc
 from ai_cli.codex_gateway_ingress import GatewayIngress
 from ai_cli.codex_policy_gateway import LaunchPolicy, PolicyGatewaySession
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Codex policy gateway uses Unix domain socket peer credentials (POSIX only)",
+)
 
 
 async def _connect(path):
@@ -693,6 +700,133 @@ def test_given_turn_or_settings_or_aux_with_mismatched_environments_then_refused
         finally:
             client.close()
             await ingress.close()
+            await rpc.close()
+            backend.close()
+            await backend.wait_closed()
+
+    asyncio.run(exercise())
+
+
+def test_given_owner_tightens_or_widens_thread_when_fork_resume_or_reconnect_runs_then_policy_persists():
+    async def exercise():
+        ws_sandbox = {
+            "type": "workspaceWrite",
+            "writableRoots": ["/allowed"],
+            "networkAccess": False,
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
+        }
+        ro_sandbox = {"type": "readOnly", "networkAccess": False}
+        dfa_sandbox = {"type": "dangerFullAccess"}
+        threads: dict[str, dict] = {}
+        seen: list[tuple[str, dict]] = []
+        counter = [0]
+
+        async def engine_server(reader, writer):
+            while raw := await reader.readline():
+                msg = json.loads(raw)
+                method = msg["method"]
+                params = msg.get("params") or {}
+                seen.append((method, deepcopy(params)))
+                if method == "config/read":
+                    res = _base_config()
+                elif method in {"thread/start", "thread/fork"}:
+                    counter[0] += 1
+                    tid = f"t{counter[0]}"
+                    threads[tid] = _thread_result(tid, ws_sandbox, approval="on-request")
+                    res = deepcopy(threads[tid])
+                elif method == "thread/resume":
+                    res = deepcopy(threads[params["threadId"]])
+                elif method == "thread/settings/update":
+                    tid = params["threadId"]
+                    if "sandboxPolicy" in params:
+                        threads[tid]["sandbox"] = deepcopy(params["sandboxPolicy"])
+                    if "approvalPolicy" in params:
+                        threads[tid]["approvalPolicy"] = params["approvalPolicy"]
+                    res = {}
+                else:
+                    res = {"ok": method}
+                writer.write(json.dumps({"id": msg["id"], "result": res}).encode() + b"\n")
+                await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+
+        backend = await asyncio.start_server(engine_server, "127.0.0.1", 0)
+        reader, writer = await asyncio.open_connection("127.0.0.1", backend.sockets[0].getsockname()[1])
+        rpc = EngineRpc(reader, writer, lambda _m: None)
+        policy = LaunchPolicy(
+            sandbox_mode="workspace-write",
+            approval_policy="on-request",
+            writable_roots=("/allowed",),
+            network_access=False,
+            exclude_tmpdir_env_var=True,
+            exclude_slash_tmp=True,
+        )
+        session = PolicyGatewaySession(rpc, identity(os.getpid()), policy, {"userAgent": "test"})
+
+        class FakeConn:
+            def __init__(self):
+                self.out: list[dict] = []
+                self.closed = None
+
+            async def write_message(self, message):
+                self.out.append(message)
+
+            def close(self, code=None, reason=None):
+                self.closed = (code, reason)
+
+        async def call(conn, rid, method, params):
+            start = len(conn.out)
+            await session(True, {"id": rid, "method": method, "params": params}, conn)
+            assert conn.closed is None, conn.closed
+            return conn.out[start:][-1]
+
+        owner = FakeConn()
+        try:
+            assert "result" in await call(owner, 1, "initialize", {})
+            assert (await call(owner, 2, "thread/start", {}))["result"]["thread"]["id"] == "t1"
+
+            upd = await call(
+                owner,
+                3,
+                "thread/settings/update",
+                {"threadId": "t1", "sandboxPolicy": ro_sandbox, "approvalPolicy": "untrusted"},
+            )
+            assert "error" not in upd, upd
+
+            forked = await call(owner, 4, "thread/fork", {"threadId": "t1", "sandbox": "read-only"})
+            assert "error" not in forked, forked
+            assert forked["result"]["sandbox"] == ro_sandbox
+            assert forked["result"]["approvalPolicy"] == "untrusted"
+            assert [p.get("sandbox") for m, p in seen if m == "thread/fork"][-1] == "read-only"
+            assert "error" not in await call(owner, 5, "turn/start", {"threadId": "t2", "input": []})
+
+            resumed = await call(owner, 6, "thread/resume", {"threadId": "t1", "sandbox": "read-only"})
+            assert "error" not in resumed, resumed
+            assert resumed["result"]["sandbox"] == ro_sandbox
+            assert resumed["result"]["approvalPolicy"] == "untrusted"
+
+            session.disconnect(owner)
+            owner2 = FakeConn()
+            assert "result" in await call(owner2, 1, "initialize", {})
+            resumed2 = await call(owner2, 2, "thread/resume", {"threadId": "t1"})
+            assert "error" not in resumed2, resumed2
+            assert resumed2["result"]["sandbox"] == ro_sandbox
+            assert resumed2["result"]["approvalPolicy"] == "untrusted"
+            assert "error" not in await call(owner2, 3, "turn/start", {"threadId": "t1", "input": []})
+
+            widened = await call(
+                owner2,
+                4,
+                "thread/settings/update",
+                {"threadId": "t1", "sandboxPolicy": dfa_sandbox, "approvalPolicy": "never"},
+            )
+            assert "error" not in widened, widened
+            forked_wide = await call(owner2, 5, "thread/fork", {"threadId": "t1"})
+            assert "error" not in forked_wide, forked_wide
+            assert forked_wide["result"]["sandbox"] == dfa_sandbox
+            assert forked_wide["result"]["approvalPolicy"] == "never"
+        finally:
             await rpc.close()
             backend.close()
             await backend.wait_closed()
