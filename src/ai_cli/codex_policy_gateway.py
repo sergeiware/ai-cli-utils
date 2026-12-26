@@ -406,6 +406,7 @@ async def run_gateway(socket_path: Path, owner: dict[str, Any], engine_cmd: Sequ
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
+        limit=64 * 1024 * 1024,
     )
     assert proc.stdin is not None
     assert proc.stdout is not None
