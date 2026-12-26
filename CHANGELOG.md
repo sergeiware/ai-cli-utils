@@ -23,6 +23,7 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 
 ### Fixed
 
+- A custom Codex status line works again in sessions behind the sandbox policy gateway. The gateway refused `mcpServer/resource/read`, so the status line stopped a few seconds after the session started.
 - `ai c NAME -r` resumes a session recorded on this machine from any directory: it launches from the repository recorded for that full name instead of refusing with `no task prefix is registered`.
 - `ai delete-session` removes an Antigravity session: it archives the conversation and its index entries, prints the restore commands, and frees the name. It used to refuse.
 - Writing the agy quota snapshot no longer leaves empty temp files when the status line command is killed: SIGTERM waits for the write to finish, and older leftovers are removed on the next write.
