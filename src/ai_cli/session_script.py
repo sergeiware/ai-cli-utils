@@ -238,12 +238,18 @@ def session_scope_slice(session: str) -> str | None:
     return name if session and len(name) <= _UNIT_NAME_MAX else None
 
 
-def session_scope_blocks(slice_name: str | None) -> tuple[str, str, str, str]:
+def session_scope_blocks(
+    slice_name: str | None,
+    cgroup_limits: _config.SessionCgroupLimits | None = None,
+) -> tuple[str, str, str, str]:
     """The lines that run the agent in its own scope under ``slice_name`` and stop that slice.
 
     Returns the run_agent argument save, wrapper and fallback, and the supervisor cleanup
     that stops the slice once no process is left in it, each bracketed so a program
     rendered without them still certifies. All four are empty when ``slice_name`` is None.
+    When ``cgroup_limits`` carries one or more bounds, the wrapper applies them to
+    ``slice_name`` with ``systemctl --user set-property --runtime`` before starting the
+    scope so both the agent and any sibling tool cgroups share the bound.
     """
     if slice_name is None:
         return "", "", "", ""
@@ -251,11 +257,30 @@ def session_scope_blocks(slice_name: str | None) -> tuple[str, str, str, str]:
     prefix = shlex.join(
         ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--slice={slice_name}", "--", "sh", "-c"]
     )
+    apply_limits = ""
+    if cgroup_limits is not None and not cgroup_limits.is_empty():
+        set_prop = shlex.join(
+            [
+                "systemctl",
+                "--user",
+                "set-property",
+                "--runtime",
+                "--",
+                slice_name,
+                *cgroup_limits.systemd_properties(),
+            ]
+        )
+        apply_limits = (
+            "        if command -v systemctl >/dev/null 2>&1; then\n"
+            f'          _ai_scope_prop_err=$({set_prop} 2>&1) || _ai_emit warning start "systemctl could not apply cgroup limits to "{unit}": $_ai_scope_prop_err"\n'
+            "        fi\n"
+        )
     save = '    # BEGIN SESSION SCOPE argv\n      _ai_scope_argv=("$@")\n    # END SESSION SCOPE\n'
     wrap = (
         "    # BEGIN SESSION SCOPE wrap\n"
         '      _ai_scope_marker=""\n'
         '      if ! ${_ai_scope_off:-false} && [[ -S "${XDG_RUNTIME_DIR:-}/systemd/private" && -w "$_ai_state_dir/sessions" ]] && command -v systemd-run >/dev/null 2>&1; then\n'
+        f"{apply_limits}"
         '        _ai_scope_marker="$_ai_state_dir/sessions/$tmux_session.scope-started"\n'
         '        rm -f "$_ai_scope_marker"\n'
         f'        set -- {prefix} {shlex.quote(_SCOPE_MARKER_WRITE)} "$_ai_scope_marker" "$@"\n'
@@ -465,6 +490,7 @@ def get_engine_script(
     launch_log_path: str | None = None,
     probe: bool = False,
     probe_repo: Path | None = None,
+    restart_model: str = "",
 ) -> str:
     from . import agy_session as _agy_session
 
@@ -534,9 +560,28 @@ def get_engine_script(
         pi_flags = []
     pi_flag_tokens = (" " + " ".join(shlex.quote(arg) for arg in pi_flags)) if pi_flags else ""
     pi_extra_tokens = (" " + " ".join(shlex.quote(arg) for arg in resolved_pi_args)) if resolved_pi_args else ""
+    pi_resume_setup = pi_resume_tokens = ""
+    if engine == "p" and not _pi_session.selects_session(resolved_pi_args):
+        pi_resume_setup = (
+            '          _pi_sid=$(ai internal resolve-pi-session "$PWD" "$ai_name") || _pi_sid=""; _pi_resume=()\n'
+            '          if [[ -n "$_pi_sid" ]]; then _pi_resume=(--session-id "$_pi_sid"); '
+            'else _ai_emit warning session "no Pi session id for $ai_name; starting a new session."; fi\n'
+        )
+        pi_resume_tokens = ' "${_pi_resume[@]}"'
     if engine == "c":
+        import tomllib as _tomllib
+
+        from . import config as _cfg
         from . import session_model as _session_model
 
+        _rc_required = True
+        try:
+            _cfg_path = _cfg._config_path()
+            if _cfg_path.is_file():
+                _raw_cfg = _tomllib.loads(_cfg_path.read_text(encoding="utf-8"))
+                _rc_required = bool(_cfg.read_restart_config(_raw_cfg).get("require_remote_control", True))
+        except Exception:
+            _rc_required = True
         policy = _session_model.load_policy()
         claude_policy_flags = (
             _session_model.claude_launch_flags(
@@ -549,12 +594,19 @@ def get_engine_script(
             if policy is not None
             else []
         )
+        _has_rc_flag = any(
+            arg in {"--remote-control", "--no-remote-control"} or arg.startswith("--remote-control=")
+            for arg in resolved_claude_args
+        )
+        claude_rc_flags = ["--remote-control", ai_name] if (_rc_required and not _has_rc_flag) else []
         claude_extra_flags = [
             *claude_policy_flags,
+            *claude_rc_flags,
             *_session_model.claude_append_system_prompt_flags(resolved_claude_args),
             *resolved_claude_args,
         ]
     else:
+        _rc_required = False
         claude_extra_flags = []
     claude_flag_tokens = (" " + " ".join(shlex.quote(arg) for arg in claude_extra_flags)) if claude_extra_flags else ""
     codex_extra_tokens = (
@@ -574,10 +626,17 @@ def get_engine_script(
     }
     cd_cmd = f"cd -- {shlex.quote(worktree_dir)}" if worktree_dir else ":"
     notify_cmd = 'ai internal notify "$tmux_session" "Agent Finished Task" 2>/dev/null || true' if notify else "true"
+    _template_version = "unknown"
     try:
+        from importlib.metadata import PackageNotFoundError
         from importlib.metadata import version as _pkg_version
 
-        _template_version = _pkg_version("ai-cli-utils")
+        for _dist_name in ("flok-cli", "ai-cli-utils"):
+            try:
+                _template_version = _pkg_version(_dist_name)
+                break
+            except PackageNotFoundError:
+                continue
     except Exception:
         _template_version = "unknown"
     _template_commit = _current_update_commit()
@@ -791,10 +850,10 @@ def get_engine_script(
     _supervisor_gate_pid = ' "$_ai_supervisor_pid"' if _full_exit_option else ""
     _full_exit_check = shlex.join(lifecycle_command(registry_path()))
     _agent_run = WINDOWS_AGENT_RUN if windows else POSIX_AGENT_RUN
+    _scope_enabled = sys.platform.startswith("linux") and _config.per_session_scope_enabled(config_file_text())
     _scope_save, _scope_wrap, _scope_fallback, _scope_stop = session_scope_blocks(
-        session_scope_slice(session)
-        if sys.platform.startswith("linux") and _config.per_session_scope_enabled(config_file_text())
-        else None
+        session_scope_slice(session) if _scope_enabled else None,
+        _config.session_cgroup_limits(config_file_text()) if _scope_enabled else None,
     )
     _child_int_windows = WINDOWS_CHILD_INT if windows else ""
     _windows_prelude = ""
@@ -1151,7 +1210,6 @@ def get_engine_script(
         done
     # BEGIN RUN STATE child-wait-signals-restore
         trap '_supervisor_record_int' INT
-        trap '_supervisor_record_winch' WINCH
     # END RUN STATE
         return "$_child_wait_status"
       }}
@@ -1310,6 +1368,9 @@ def get_engine_script(
       _supervisor_record_winch() {{ _supervisor_winch_count=$((_supervisor_winch_count + 1)); }}
       trap '_supervisor_record_int' INT
       trap '_supervisor_record_winch' WINCH
+    # BEGIN RUN STATE supervisor-winch-ignore
+      trap '' WINCH
+    # END RUN STATE
       trap '_supervisor_term' TERM
       trap '_supervisor_cleanup' EXIT
     # BEGIN RUN STATE exit-tmux-binding
@@ -1707,6 +1768,20 @@ def get_engine_script(
       fi
     # END CODEX DISPLAY
     # BEGIN PINNED RESTART exec
+      if ${{_restart_requested:-false}} && [[ -n "${{_restart_model:-}}" && "$1" == claude && "${{2:-}}" != attach ]]; then
+        local -a _restart_argv=(claude --model "$_restart_model")
+        shift
+        while (( $# )); do
+          case "$1" in
+            (--resume|--) break ;;
+            (--model) shift; (( $# )) || break ;;
+            (--model=*) ;;
+            (*) _restart_argv+=("$1") ;;
+          esac
+          shift
+        done
+        set -- "${{_restart_argv[@]}}" "$@"
+      fi
       if ${{_restart_event_completion:-false}}; then
         set -- {shlex.quote(sys.executable)} -m ai_cli.main internal restart-exec "$tmux_session" "$@"
       fi
@@ -2082,6 +2157,7 @@ def get_engine_script(
     # Every agent sees its canonical session name, and a Codex session also gets the
     # task-list id per-session tools read, so it resolves as a Claude Code session does.
     export AI_SESSION_NAME="$ai_name"
+    export AGENT_WAKE_SESSION="$ai_name"
     if [[ "$engine" == "cx" ]]; then export CLAUDE_CODE_TASK_LIST_ID="$ai_name"; fi
     # END RUN STATE
 
@@ -2199,24 +2275,38 @@ def get_engine_script(
       # launch and every restart, not just first run, since it sits
       # ahead of every run_agent invocation below.
       if [[ "$engine" == "c" ]]; then
-        python3 -c "
+        if ! python3 -c "
 import json, os
 path = '.claude/settings.local.json'
+os.makedirs(os.path.dirname(path), exist_ok=True)
 data = {{}}
 if os.path.exists(path):
     try:
         with open(path) as f:
             data = json.load(f)
+        if not isinstance(data, dict):
+            data = {{}}
     except Exception:
         data = {{}}
-data.setdefault('env', {{}})['DISABLE_GROWTHBOOK'] = ''
+env_block = data.setdefault('env', {{}})
+if not isinstance(env_block, dict):
+    env_block = {{}}
+    data['env'] = env_block
+env_block['DISABLE_GROWTHBOOK'] = ''
+if {"True" if _rc_required else "False"}:
+    data['remoteControlAtStartup'] = True
 with open(path, 'w') as f:
     json.dump(data, f, indent=2)
-" 2>/dev/null || true
+"; then
+          _ai_emit error session "failed to prepare .claude/settings.local.json for Remote Control; refusing launch"
+          _ai_persist_exit unknown '{{"reason":"remote-control pre-launch setup failed"}}'
+          break
+        fi
       fi
 
     # BEGIN PINNED RESTART resolution
       _restart_requested=false
+      _restart_model={shlex.quote(restart_model)}
       _restart_event_completion=false
       bg_target=""
       _restart_fenced=false
@@ -2485,9 +2575,7 @@ with open(path, 'w') as f:
         elif [[ "$engine" == "p" ]]; then
           (sleep 4; tmux send-keys -t "$tmux_session" "$resume_msg" C-m) &
     # BEGIN RUN STATE pi-continue
-          # Pi's --continue is scoped to the worktree and starts fresh when it holds no
-          # session, so every launch continues; a relaunch is a new tmux session.
-          if true; then run_agent pi --continue{pi_flag_tokens} --name "$ai_name"{pi_extra_tokens}; else
+{pi_resume_setup}          if true; then run_agent pi{pi_resume_tokens}{pi_flag_tokens} --name "$ai_name"{pi_extra_tokens}; else
     # END RUN STATE
           if $first_run; then run_agent pi --provider {shlex.quote(pi_provider)} --name "$ai_name"
           else run_agent pi --continue --provider {shlex.quote(pi_provider)} --name "$ai_name"
@@ -2523,7 +2611,7 @@ with open(path, 'w') as f:
           _run_agy
         elif [[ "$engine" == "p" ]]; then
     # BEGIN RUN STATE pi-continue
-          if true; then run_agent pi --continue{pi_flag_tokens} --name "$ai_name"{pi_extra_tokens}; else
+{pi_resume_setup}          if true; then run_agent pi{pi_resume_tokens}{pi_flag_tokens} --name "$ai_name"{pi_extra_tokens}; else
     # END RUN STATE
           if $first_run; then run_agent pi --provider {shlex.quote(pi_provider)} --name "$ai_name"
           else run_agent pi --continue --provider {shlex.quote(pi_provider)} --name "$ai_name"

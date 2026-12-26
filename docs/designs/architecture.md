@@ -111,6 +111,13 @@ The tool installs as a single `ai` command. There is no server component — all
 | `codex_adopt.py` | Adopt a stopped thread from Codex's local session store |
 | `codex_control.py` | Live Codex slot attestation bridge; delivery remains on the TUI pane |
 | `codex_display.py` | Pass the verified local graphical session display environment to a Codex child |
+| `codex_engine_rpc.py` | JSON-RPC client for the Codex app-server engine |
+| `codex_gateway_dispatch.py` | Local Codex policy gateway request dispatcher |
+| `codex_gateway_ingress.py` | Local Unix-socket WebSocket ingress with peer credential verification |
+| `codex_gateway_policy.py` | Gateway policy admission over engine RPC and policy fence |
+| `codex_policy_fence.py` | Single-owner policy fence requiring fresh attestation after settings changes |
+| `codex_policy_gateway.py` | Runnable local policy gateway mediating a private Codex stdio app-server |
+| `codex_policy_readback.py` | Strict readback verification of Codex thread and config permission policy |
 | `codex_publisher.py` | Launcher side of the Codex notification publisher |
 | `codex_session.py` | Codex session identity: confirmed thread per slot and session name management |
 | `compact_transport.py` | Resolve the transport used to submit an auto-compact prompt into a session |
@@ -145,7 +152,7 @@ The tool installs as a single `ai` command. There is no server component — all
 | `name_prompt.py` | Interactive manual session-name selection (`-N`/`--name`) |
 | `name_reconcile_trigger.py` | Rate-limited background trigger for `ai reconcile-names` |
 | `native_deps.py` | Shared detection and installer machinery for native dependencies outside pip/uv |
-| `pi_adopt.py` | Transfer a saved Pi conversation into the store read by `pi --continue` |
+| `pi_adopt.py` | Transfer a saved Pi conversation into the store a session launch resumes from |
 | `pi_session.py` | Pi CLI launch-flag probing and validation |
 | `planned_reset.py` | Planned weekly quota reset schedules and banked-credit budget normalization |
 | `plugin_refresh.py` | Best-effort Claude Code plugin refresh before interactive agent start |
@@ -159,6 +166,7 @@ The tool installs as a single `ai` command. There is no server component — all
 | `session_cli/` | The engine commands `ai c`, `ai g`, `ai p` and `ai cx`: their shared options, the dispatch to an ordinary or a firstmate (chief) launch, the launch-time install check and re-exec, the optional Dolt server and wake sidecar ensures, and `ai attach`. One-way imports: its `command` module uses `chief`, `install` and `services`, and `chief` uses `attach`; none imports `main.py` |
 | `session_clients.py` | Unified contract (find, probe, rename, roll back) across AI client session stores |
 | `session_commands.py` | Session lifecycle, relaunch, and publication commands |
+| `agy_records.py` | Archive, remove and restore Antigravity conversation index entries |
 | `session_delete.py` | Delete every artifact of one session and free its name (`ai delete-session`) |
 | `session_enrol.py` | Validate live launch evidence before enrolling relaunch recipes and refreshing scripts |
 | `session_exit.py` | Durable, generation-fenced teardown for owning-host sessions |

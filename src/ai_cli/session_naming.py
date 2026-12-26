@@ -57,7 +57,7 @@ import re
 import tempfile
 import tomllib
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import config as _config
@@ -624,7 +624,10 @@ def validate_session_name(
         )
     if tail in {repo_alias, host_alias, "agents"}:
         raise naming_refusal("reserved name", title, "choose a human name different from repo/host aliases and agents")
-    diagnostic = bool(set(rest.split("-")) & NONCANONICAL_SEGMENTS)
+    segments = rest.split("-")
+    diagnostic = bool(
+        set(segments[1:] if segments[0] == "test" and len(segments) > 1 else segments) & NONCANONICAL_SEGMENTS
+    )
     return SessionName(title, tail, head or None, canonical and not diagnostic and not label_only)
 
 
@@ -639,7 +642,9 @@ def validate_launch_input(
     """Recognize qualified requests before the slot parser can reinterpret them as labels."""
     validate_session_text(value, partial=True)
     bare = launch_title(value)
-    _refuse_diagnostic(bare.removeprefix(f"{repo_alias}-{host_alias}-"), value)
+    label = bare.removeprefix(f"{repo_alias}-{host_alias}-")
+    if label != "test":
+        _refuse_diagnostic(label, value)
     qualified = bare != value or bare.startswith(f"{repo_alias}-") or (host_alias and f"-{host_alias}-" in bare)
     if qualified:
         allow_legacy = bare in legacy_titles
@@ -661,6 +666,14 @@ def validate_launch_input(
         )
 
 
+def unmarked_automated_launch(name: str, project: str, host: str, *, probe: bool) -> bool:
+    """Whether an automated canonical launch is missing its test marker."""
+    requested = launch_title(name).removeprefix(f"{project.lower()}-{host}-")
+    marked = requested == "test" or requested.startswith("test-")
+    automated = os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("CI", "").lower() in {"1", "true", "yes"}
+    return bool(automated and not probe and not marked)
+
+
 def launch_title(value: str) -> str:
     """The title carried by a qualified engine/tmux request, or the bare input."""
     stripped = re.sub(r"^(?:cx|c|g|p|claude|gemini|pi|codex)(?:-r)?-", "", value)
@@ -668,7 +681,10 @@ def launch_title(value: str) -> str:
 
 
 def _refuse_diagnostic(label: str, title: str) -> None:
-    if set(label.split("-")) & NONCANONICAL_SEGMENTS:
+    segments = label.split("-")
+    if segments[0] == "test" and len(segments) > 1:
+        segments = segments[1:]
+    if set(segments) & NONCANONICAL_SEGMENTS:
         raise naming_refusal(
             "noncanonical", title, "keep probe/test sessions outside canonical launch and worktree creation"
         )
@@ -942,6 +958,7 @@ class PickRequest:
     max_edit_distance: int = 1
     approved: frozenset[str] | None = None
     rejected: frozenset[str] = frozenset()
+    relax_when_crowded: bool = True
 
 
 def alias_letters(repo_alias: str) -> frozenset[str]:
@@ -1032,6 +1049,25 @@ def name_candidates(request: PickRequest) -> tuple[list[str], dict[str, int]]:
     return candidates, removed
 
 
+def _edit_distance(first: str, second: str) -> int:
+    row = list(range(len(second) + 1))
+    for i, a in enumerate(first, 1):
+        diagonal, row[0] = row[0], i
+        for j, b in enumerate(second, 1):
+            diagonal, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, diagonal + (a != b))
+    return row[-1]
+
+
+def _farthest_free(request: PickRequest) -> list[str]:
+    """The free names farthest from every held name, ignoring the two closeness filters."""
+    free, _ = name_candidates(replace(request, max_edit_distance=0, held_titles=frozenset()))
+    if not free:
+        return []
+    distance = {name: min((_edit_distance(name, held) for held in request.held), default=0) for name in free}
+    farthest = max(distance.values())
+    return [name for name in free if distance[name] == farthest]
+
+
 def pick_name(request: PickRequest, rng: random.Random | None = None) -> NamePick:
     """Pick a free name: the shortest length first, then the letter ladder, then at random.
 
@@ -1042,6 +1078,8 @@ def pick_name(request: PickRequest, rng: random.Random | None = None) -> NamePic
     never reaches a longer length.
     """
     candidates, removed = name_candidates(request)
+    if not candidates and request.relax_when_crowded:
+        candidates = _farthest_free(request)
     if not candidates:
         considered = len(request.generated | request.manual)
         if request.approved is not None:
@@ -1057,7 +1095,9 @@ def pick_name(request: PickRequest, rng: random.Random | None = None) -> NamePic
             )
         reasons = "; ".join(f"{reason}: {count}" for reason, count in removed.items() if count)
         raise NamePoolExhaustedError(
-            f"no free session name: all {considered} names in the database were filtered out ({reasons or 'none'})"
+            f"no free session name: all {considered} names in the database were filtered out ({reasons or 'none'}). "
+            "Free held names with `ai release-name NAME` (`ai list-names` shows them), "
+            "or add new ones with `ai add-name NAME`"
         )
     shortest = min(len(name) for name in candidates)
     at_length = [name for name in candidates if len(name) == shortest]

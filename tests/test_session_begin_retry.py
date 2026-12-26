@@ -9,6 +9,7 @@ import posix_shell
 import pytest
 from legacy_run_state import legacy_child_generation
 from process_ownership import spawn_owned
+from process_wait import scaled
 
 from ai_cli.session_script import get_engine_script
 
@@ -55,18 +56,24 @@ sleep() {{
 def test_given_legacy_begin_failures_when_repeated_then_delay_doubles_caps_and_success_resets(legacy_begin):
     shell, body, env, root = legacy_begin
     for _ in range(19):
-        result = subprocess.run([shell, "-c", body], env=env, capture_output=True, text=True, check=False, timeout=5)
+        result = subprocess.run(
+            [shell, "-c", body], env=env, capture_output=True, text=True, check=False, timeout=scaled(5)
+        )
         assert result.returncode == 76
         assert "agent-started" not in result.stdout
     assert (root / "delays").read_text().splitlines() == ["1", "2", "4", "8", "16", *(["30"] * 14)]
     assert (root / "session-begin-failures-c-session-1").read_text().strip() == "19"
     (root / "success").touch()
-    result = subprocess.run([shell, "-c", body], env=env, capture_output=True, text=True, check=False, timeout=5)
+    result = subprocess.run(
+        [shell, "-c", body], env=env, capture_output=True, text=True, check=False, timeout=scaled(5)
+    )
     assert result.returncode == 0 and result.stdout == "agent-started:generation-1"
     assert (root / "session-begin-failures-c-session-1").read_text().strip() == "0"
     assert (root / "success").read_bytes() == b""
     (root / "success").unlink()
-    result = subprocess.run([shell, "-c", body], env=env, capture_output=True, text=True, check=False, timeout=5)
+    result = subprocess.run(
+        [shell, "-c", body], env=env, capture_output=True, text=True, check=False, timeout=scaled(5)
+    )
     assert result.returncode == 76
     assert (root / "delays").read_text().splitlines()[-1] == "1"
 
@@ -76,7 +83,7 @@ def test_given_twentieth_failure_when_acquired_then_clean_stop_prevents_legacy_r
     (root / "session-begin-failures-c-session-1").write_text("19\n")
     process = spawn_owned([shell, "-c", body], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
-        out, err = process.communicate(timeout=2)
+        out, err = process.communicate(timeout=scaled(2))
         assert process.returncode == 77
         assert (root / "calls").read_text().splitlines() == ["called"]
         assert (root / "session-begin-failures-c-session-1").read_text().strip() == "20"
@@ -87,12 +94,14 @@ def test_given_twentieth_failure_when_acquired_then_clean_stop_prevents_legacy_r
     finally:
         if process.poll() is None:
             process.terminate()
-            process.communicate(timeout=2)
+            process.communicate(timeout=scaled(2))
 
 
 def test_given_supervisor_generation_when_child_starts_then_no_begin_or_retry_state(legacy_begin):
     shell, body, env, root = legacy_begin
     env["AI_CLI_RUN_GENERATION"] = "supervisor-generation"
-    result = subprocess.run([shell, "-c", body], env=env, capture_output=True, text=True, check=False, timeout=5)
+    result = subprocess.run(
+        [shell, "-c", body], env=env, capture_output=True, text=True, check=False, timeout=scaled(5)
+    )
     assert result.returncode == 0 and result.stdout == "agent-started:supervisor-generation"
     assert not list(root.iterdir())

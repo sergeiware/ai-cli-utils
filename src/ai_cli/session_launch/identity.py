@@ -235,7 +235,14 @@ def _resolve_session_identity(
         return False
 
     _refuse_alias_names(
-        engine, naming, _session._slot_name(name, naming_prefix), False, reporter, repo_alias, host_alias
+        engine,
+        naming,
+        _session._slot_name(name, naming_prefix),
+        False,
+        reporter,
+        repo_alias,
+        host_alias,
+        firstmate=firstmate,
     )
     try:
         flag = naming.label_flag
@@ -264,9 +271,10 @@ def _resolve_session_identity(
     except session_title.TitleError as exc:
         _naming_exit(reporter, str(exc), 2)
     clean = _session._slot_name(name, naming_prefix)
+    checked_elsewhere = is_remote and (clean.isdigit() or firstmate)
     if not settings["enabled"].value and not naming.custom:
         existing = (is_remote and name.startswith(f"{engine}-")) or (
-            _session._is_explicit_slot(clean) and (is_remote or slot_held(clean))
+            _session._is_explicit_slot(clean) and (checked_elsewhere or slot_held(clean))
         )
         if not existing:
             _naming_exit(
@@ -326,7 +334,7 @@ def _resolve_session_identity(
         return name, title
 
     if positional.kind == "slot" and not naming.custom:
-        if not is_remote and not slot_held(clean):
+        if not checked_elsewhere and not slot_held(clean):
             _naming_exit(
                 reporter,
                 f"no session holds index {clean}, and a new session takes a first name, never an index. "
@@ -453,7 +461,7 @@ def _held_title(engine: str, naming_prefix: str, clean: str, reporter: LaunchRep
 
     if _session._is_explicit_slot(clean):
         return None, None
-    _alias_guard.refuse_alias_name(engine, clean, reporter)
+    _alias_guard.refuse_alias_name(engine, clean, reporter, firstmate=firstmate)
     discovery = _names.discover()
     registry = discovery.registry
     if registry is None:
@@ -825,11 +833,28 @@ def _check_launch_name(
 
 
 def _refuse_alias_names(
-    engine: str, naming, name: str, probe: bool, reporter: LaunchReporter, repo_alias: str, host_alias: str
+    engine: str,
+    naming,
+    name: str,
+    probe: bool,
+    reporter: LaunchReporter,
+    repo_alias: str,
+    host_alias: str,
+    *,
+    firstmate: bool = False,
 ) -> None:
     """Refuse a ``--name`` or a positional NAME that carries a repo alias."""
-    for value in ((naming.custom if naming else "") or "", name.partition("-")[2] if probe else name):
-        _alias_guard.refuse_alias_name(engine, value, reporter, repo_alias, host_alias=host_alias)
+    _alias_guard.refuse_alias_name(
+        engine, (naming.custom if naming else "") or "", reporter, repo_alias, host_alias=host_alias
+    )
+    _alias_guard.refuse_alias_name(
+        engine,
+        name.partition("-")[2] if probe else name,
+        reporter,
+        repo_alias,
+        host_alias=host_alias,
+        firstmate=firstmate,
+    )
 
 
 def _chief_name(forwarded: list[str]) -> str:

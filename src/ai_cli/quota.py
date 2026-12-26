@@ -508,6 +508,21 @@ def _current_window(state: dict, window: str, now: float, max_age: float) -> tup
     return pct, reset
 
 
+def _weekly_state_reading(now: float) -> tuple[float, float, bool] | None:
+    """Return ``(pct, reset_epoch, stale)`` from the quota state file, else None."""
+    path, max_age = _quota_state_settings()
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    reading = _current_window(state, "seven_day", now, float("inf"))
+    if reading is None:
+        return None
+    return (*reading, _current_window(state, "seven_day", now, max_age) is None)
+
+
 def quota_publish() -> int:
     """Publish current Claude and Antigravity quota readings to NATS when fresh.
 
@@ -723,8 +738,8 @@ def _render_env_statusline_segment(segment_name: str) -> str:
 def quota_statusline_part(*, provider: str = "claude") -> int:
     """Print a compact quota indicator for use in the statusline.
 
-    Authoritative source: CC's official ``rate_limits`` stdin (for ``provider="claude"``)
-    or Antigravity's ``statusLine`` ``quota`` state file / NATS KV (for ``provider="agy"``).
+    Authoritative source: the quota state file (``[quota] state_file``) for ``provider="claude"``,
+    with the local snapshot history only as a fallback when it holds no current week, or Antigravity's ``statusLine`` ``quota`` state file / NATS KV (for ``provider="agy"``).
     The provider windows share ``QuotaStatuslineSegment`` for their pace calculation,
     signed display, and truecolor gradient.
     """
@@ -810,16 +825,21 @@ def quota_statusline_part(*, provider: str = "claude") -> int:
                         ).fetchall()
                         conn2.close()
 
-        if not rows:
+        state_reading = _weekly_state_reading(now.timestamp())
+        if not rows and state_reading is None:
             # No seven-day value from any source: render nothing. The statusline never
             # starts a scrape; the value arrives with Claude Code's next rate_limits payload.
             return 0
 
-        usage_pct = rows[0]["usage_percent"]
-        snapshot_age_hours = (
-            now - datetime.fromisoformat(rows[0]["snapshotted_at"].replace("Z", "+00:00"))
-        ).total_seconds() / 3600
-        stale = snapshot_age_hours > 2.0  # no fresh value for >2h
+        if state_reading is not None:
+            usage_pct, reset_epoch, stale = state_reading
+        else:
+            usage_pct = rows[0]["usage_percent"]
+            snapshot_age_hours = (
+                now - datetime.fromisoformat(rows[0]["snapshotted_at"].replace("Z", "+00:00"))
+            ).total_seconds() / 3600
+            stale = snapshot_age_hours > 2.0  # no fresh value for >2h
+            reset_epoch = datetime.fromisoformat(_get_reset_at(now).replace("Z", "+00:00")).timestamp()
         # Arrow: acceleration direction (requires \u22653 snapshots)
         arrow_char = "\u2192"  # → steady (default / insufficient data)
         if len(rows) >= 3:
@@ -837,8 +857,6 @@ def quota_statusline_part(*, provider: str = "claude") -> int:
                 arrow_char = "\u2193"  # ↓ decelerating
 
         stale_suffix = " \033[2m\u23f1\033[0m" if stale else ""  # ⏱ dimmed
-        reset_at = _get_reset_at(now)
-        reset_epoch = datetime.fromisoformat(reset_at.replace("Z", "+00:00")).timestamp()
         segment = QuotaStatuslineSegment(CLAUDE_WEEKLY_QUOTA)
         elapsed_secs = max(now.timestamp() - (reset_epoch - CLAUDE_WEEKLY_QUOTA.window_seconds), 0.0)
         seedling_suffix = " \U0001f331" if elapsed_secs < 24 * 3600 else ""

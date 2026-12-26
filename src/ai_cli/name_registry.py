@@ -758,7 +758,13 @@ class FleetRegistry(Registry):
     ) -> subprocess.CompletedProcess[bytes]:
         command = ["git", "-C", str(self.repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args]
         try:
-            result = bounded_run.run(command, input=input, timeout=timeout, env=self._env(env))
+            result = bounded_run.run(
+                command,
+                input=input,
+                timeout=timeout,
+                env=self._env(env),
+                outlive_caller=args[0] in ("fetch", "push"),
+            )
         except subprocess.TimeoutExpired as exc:
             self._clear_own_lock()
             raise RegistryUnreachableError(
@@ -1404,6 +1410,7 @@ def _spare_writes(
             max_edit_distance=int(policy.get("confusable", {}).get("max_edit_distance", 1)),
             approved=approved,
             rejected=host_rejected,
+            relax_when_crowded=False,
         )
         try:
             name = session_naming.pick_name(request, rng).name

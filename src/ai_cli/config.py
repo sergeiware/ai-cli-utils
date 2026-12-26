@@ -13,8 +13,9 @@ import stat
 import sys
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from typing import overload
 
@@ -493,6 +494,128 @@ def per_session_scope_enabled(path: str | Path) -> bool:
     return not (isinstance(section, dict) and section.get("per_session_scope") is False)
 
 
+_CGROUP_SIZE_RE = re.compile(r"[1-9][0-9]*[KMGT]")
+_CGROUP_PERCENT_RE = re.compile(r"[1-9][0-9]*%")
+_CGROUP_UNITS = {"K": 2**10, "M": 2**20, "G": 2**30, "T": 2**40}
+_CGROUP_UINT64_LIMIT = 2**64 - 1
+_CGROUP_LIMIT_KEYS = frozenset({"memory_high", "memory_max", "memory_swap_max", "tasks_max", "cpu_quota"})
+
+
+def _parse_cgroup_size_bytes(value: object, *, field: str, allow_zero: bool = False) -> int:
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a size string such as '8G', got {type(value).__name__}")
+    if allow_zero and value == "0":
+        return 0
+    if _CGROUP_SIZE_RE.fullmatch(value) is None:
+        hint = "'0' or a size such as '2G'" if allow_zero else "a size such as '8G'"
+        raise ValueError(f"{field} must be {hint}, got {value!r}")
+    byte_count = int(value[:-1]) * _CGROUP_UNITS[value[-1]]
+    if byte_count >= _CGROUP_UINT64_LIMIT:
+        raise ValueError(f"{field} must be below 2^64-1 bytes: {value!r}")
+    return byte_count
+
+
+@dataclass(frozen=True)
+class SessionCgroupLimits:
+    """Optional systemd cgroup v2 resource bounds applied to a session's slice on Linux."""
+
+    memory_high: str | None = None
+    memory_max: str | None = None
+    memory_swap_max: str | None = None
+    tasks_max: int | None = None
+    cpu_quota: str | None = None
+
+    def is_empty(self) -> bool:
+        """True when no cgroup resource limit is configured."""
+        return (
+            self.memory_high is None
+            and self.memory_max is None
+            and self.memory_swap_max is None
+            and self.tasks_max is None
+            and self.cpu_quota is None
+        )
+
+    def systemd_properties(self) -> list[str]:
+        """Systemd ``set-property`` assignments for the configured limits."""
+        props: list[str] = []
+        if self.memory_high is not None or self.memory_max is not None or self.memory_swap_max is not None:
+            props.append("MemoryAccounting=yes")
+            if self.memory_high is not None:
+                props.append(f"MemoryHigh={self.memory_high}")
+            if self.memory_max is not None:
+                props.append(f"MemoryMax={self.memory_max}")
+            if self.memory_swap_max is not None:
+                props.append(f"MemorySwapMax={self.memory_swap_max}")
+        if self.tasks_max is not None:
+            props.append("TasksAccounting=yes")
+            props.append(f"TasksMax={self.tasks_max}")
+        if self.cpu_quota is not None:
+            props.append("CPUAccounting=yes")
+            props.append(f"CPUQuota={self.cpu_quota}")
+        return props
+
+
+def parse_session_cgroup_limits(table: Mapping[str, object]) -> SessionCgroupLimits:
+    """Validate a ``[session.cgroup]`` table into a :class:`SessionCgroupLimits`."""
+    unknown = set(table) - _CGROUP_LIMIT_KEYS
+    if unknown:
+        raise ValueError(f"session.cgroup has unknown key(s): {', '.join(sorted(unknown))}")
+    memory_high = table.get("memory_high")
+    memory_max = table.get("memory_max")
+    memory_swap_max = table.get("memory_swap_max")
+    tasks_max = table.get("tasks_max")
+    cpu_quota = table.get("cpu_quota")
+    high_bytes = (
+        _parse_cgroup_size_bytes(memory_high, field="session.cgroup.memory_high") if memory_high is not None else None
+    )
+    max_bytes = (
+        _parse_cgroup_size_bytes(memory_max, field="session.cgroup.memory_max") if memory_max is not None else None
+    )
+    if high_bytes is not None and max_bytes is not None and high_bytes >= max_bytes:
+        raise ValueError(f"session.cgroup.memory_high ({memory_high}) must be strictly below memory_max ({memory_max})")
+    if memory_swap_max is not None:
+        _parse_cgroup_size_bytes(memory_swap_max, field="session.cgroup.memory_swap_max", allow_zero=True)
+    if tasks_max is not None and (
+        isinstance(tasks_max, bool) or not isinstance(tasks_max, int) or not 0 < tasks_max < _CGROUP_UINT64_LIMIT
+    ):
+        raise ValueError(f"session.cgroup.tasks_max must be a positive integer, got {tasks_max!r}")
+    if cpu_quota is not None and (not isinstance(cpu_quota, str) or _CGROUP_PERCENT_RE.fullmatch(cpu_quota) is None):
+        raise ValueError(f"session.cgroup.cpu_quota must be a positive percentage such as '200%', got {cpu_quota!r}")
+    return SessionCgroupLimits(
+        memory_high=str(memory_high) if memory_high is not None else None,
+        memory_max=str(memory_max) if memory_max is not None else None,
+        memory_swap_max=str(memory_swap_max) if memory_swap_max is not None else None,
+        tasks_max=tasks_max,
+        cpu_quota=str(cpu_quota) if cpu_quota is not None else None,
+    )
+
+
+def session_cgroup_limits(path: str | Path) -> SessionCgroupLimits:
+    """``[session.cgroup]`` in the config file at ``path``, read now; never raises.
+
+    Returns an empty :class:`SessionCgroupLimits` when the table is absent or unreadable.
+    Emits one warning naming the offending key when ``[session.cgroup]`` is present but
+    invalid so a config mistake is visible without preventing the session from launching.
+    """
+    try:
+        section = tomllib.loads(Path(path).read_text(encoding="utf-8")).get("session", {})
+    except Exception:
+        return SessionCgroupLimits()
+    if not isinstance(section, dict) or "cgroup" not in section:
+        return SessionCgroupLimits()
+    cgroup = section["cgroup"]
+    if not isinstance(cgroup, dict):
+        _out.warning(Tag.CONFIG, "load", "session.cgroup must be a table; cgroup resource limits were skipped")
+        return SessionCgroupLimits()
+    if not cgroup:
+        return SessionCgroupLimits()
+    try:
+        return parse_session_cgroup_limits(cgroup)
+    except ValueError as exc:
+        _out.warning(Tag.CONFIG, "load", f"{exc}; cgroup resource limits were skipped")
+        return SessionCgroupLimits()
+
+
 RESTART_STOP_WINDOW_DEFAULT_SECONDS = 3
 
 
@@ -949,25 +1072,38 @@ SESSION_REGISTER_PLACEHOLDER = "{client}"
 DEFAULT_SESSION_REGISTER_TIMEOUT = 15.0
 
 
+SESSION_REGISTER_COMMANDS = {
+    "command": (SESSION_REGISTER_PLACEHOLDER,),
+    "start_command": ("{name}", "{pid}"),
+    "exit_command": ("{name}",),
+}
+
+
 def read_session_register_config(config: dict) -> dict | None:
-    """``[session_register]``: the optional command for a confirmed Codex or agy launch.
+    """``[session_register]``: the optional commands that tell a registry about agent sessions.
 
     Raises ``ValueError`` for a setting that is present but unusable.
     """
     section = config.get("session_register", {})
     if not isinstance(section, dict):
         raise ValueError("session_register must be a table")
-    command = section.get("command")
-    if command is None or command == []:
+    commands = {}
+    for key, required in SESSION_REGISTER_COMMANDS.items():
+        command = section.get(key)
+        if command is None or command == []:
+            continue
+        if not isinstance(command, list) or not all(isinstance(word, str) and word for word in command):
+            raise ValueError(f"invalid session_register.{key}: use a list of non-empty strings")
+        for placeholder in required:
+            if not any(placeholder in word for word in command):
+                raise ValueError(f"invalid session_register.{key}: no argument contains {placeholder}")
+        commands[key] = command
+    if not commands:
         return None
-    if not isinstance(command, list) or not all(isinstance(word, str) and word for word in command):
-        raise ValueError("invalid session_register.command: use a list of non-empty strings")
-    if not any(SESSION_REGISTER_PLACEHOLDER in word for word in command):
-        raise ValueError(f"invalid session_register.command: no argument contains {SESSION_REGISTER_PLACEHOLDER}")
     timeout = section.get("timeout_seconds", DEFAULT_SESSION_REGISTER_TIMEOUT)
     if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("invalid session_register.timeout_seconds: use a positive number")
-    return {"command": command, "timeout_seconds": float(timeout)}
+    return {**commands, "timeout_seconds": float(timeout)}
 
 
 DEFAULT_STALE_REF_LOCK_TIMEOUT = 180.0
@@ -1353,6 +1489,19 @@ stale_session_timeout = 15
 ## its worktree sync and its tmux handoff. It then reattaches to the session that launch
 ## started, or, if the wait runs out, refuses and names the other launch's pid. Default 120.
 # launch_lock_timeout_seconds = 120
+## On Linux with a systemd user manager, run each session's agent in its own transient
+## scope under `ai_cli-<session>.slice`. Default true; set false to disable scopes.
+# per_session_scope = true
+
+# [session.cgroup]
+## Optional Linux systemd cgroup v2 resource limits applied at runtime to each session's
+## `ai_cli-<session>.slice` (covering both the agent scope and sibling tool cgroups).
+## Omit or leave commented out to apply no resource caps. Ignored on macOS and Windows.
+# memory_high = "8G"
+# memory_max = "12G"
+# memory_swap_max = "0"
+# tasks_max = 512
+# cpu_quota = "200%"
 
 [resume_restore]
 ## A command run before every Claude Code resume (`ai c`, its automatic restarts and the
@@ -1377,8 +1526,15 @@ stale_session_timeout = 15
 ## a shell, and its output is captured. A failure or timeout prints one warning line
 ## and the session starts unregistered. Unset: nothing runs.
 # command = ["register-session", "--client", "{client}"]
-## Seconds the command may run before it is stopped. Default 15.
+## Seconds each command may run before it is stopped. Default 15.
 # timeout_seconds = 15
+## Run each time the launcher starts an agent process, for every client. "{name}" is the
+## session name, "{client}" one of claude, codex, agy or pi, "{pid}" the agent process,
+## "{session_id}" the client's own session id and "{pane}" the tmux pane. An argument whose
+## placeholder has no value is left out, so write an optional one as "--pane={pane}".
+# start_command = ["register-session", "up", "{name}", "--client", "{client}", "--pid", "{pid}", "--pane={pane}"]
+## Run when a session ends for good: a manual exit, not a restart, reboot or wind-down.
+# exit_command = ["register-session", "retire", "{name}"]
 
 [stale_ref_lock]
 ## A command that proves a stale git ref lock may be deleted, and deletes it. Before a launch
@@ -1459,6 +1615,10 @@ repo = ""
 remote = "origin"
 ref_prefix = "refs/heads/fleet-sessions/"
 debounce_seconds = 60
+## Seconds after which an unchanged snapshot is published again, so readers can
+## tell a quiet host from a silent one. A listed snapshot older than 2.5 times this
+## is marked stale. 0 turns the republish off and marks after 7 days.
+heartbeat_seconds = 600
 host = ""
 
 [session_registry]
@@ -1493,6 +1653,22 @@ filter = ""
 ## Ordered status-to-section mapping used by the "activity" group/sort key.
 active = ["running", "relaunched"]
 inactive = ["stale", "exited", "stopped", "unknown"]
+
+[sessions_reuse]
+## A launch with a new name is refused while a stopped session for the same client and
+## repo can be resumed; -O/--new-session-override "REASON" starts one anyway. A peer
+## machine is asked over SSH with this command: exit 2 means it is too busy, and its
+## sessions then do not block a launch here. Empty only checks that the peer answers.
+# busy_command = ""
+## Login shell that runs busy_command on the peer.
+# shell = "bash"
+
+[session_slug]
+## An AI session may not start a session whose name carries a descriptive slug, as in
+## myproject-box-review-alpha. -l/--slug-approval TASK allows one when this command, run
+## with `--task TASK --slug SLUG`, exits 0. Empty refuses every such launch. A person at a
+## terminal is never asked.
+# approval_command = []
 
 [stale_session_reaper]
 ## The independently supervised reaper evaluates candidates in observe mode by
@@ -1689,6 +1865,8 @@ boot = false
 # keyring_preflight = true
 ## Pass --restore-last-session so session-only cookies survive a restart.
 # restore_session = true
+## Append a list of browser flags. A value beginning with ~/ expands to the home directory.
+# extra_args = ["--load-extension=~/my-extension"]
 ## Pass --password-store=<value> to Chrome (for example gnome-libsecret); unset leaves Chrome to choose.
 # password_store = "gnome-libsecret"
 

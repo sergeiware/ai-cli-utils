@@ -59,6 +59,7 @@ def _session_command(engine: str):
         quiet,
         verbose,
         dry_run=False,
+        detached=False,
         remote_args=(),
         naming=None,
         allow_partial_migration=False,
@@ -69,6 +70,8 @@ def _session_command(engine: str):
         agy_recovery=(),
         take_over=False,
         firstmate=False,
+        new_session_override="",
+        slug_approval="",
     ):
         if remote_machine and not remote:
             raise click.UsageError("--remote-machine requires -R/--remote")
@@ -181,7 +184,8 @@ def _session_command(engine: str):
                 launch_log=launch_log,
                 dry_run=dry_run,
                 remote_args=list(remote_args),
-                attach=_out.stdin_is_tty() and not split,
+                detached=detached,
+                attach=_out.stdin_is_tty() and not split and not detached,
                 naming=naming,
                 allow_partial_migration=allow_partial_migration,
                 probe=probe,
@@ -192,6 +196,8 @@ def _session_command(engine: str):
                 agy_recovery=agy_recovery,
                 take_over=take_over,
                 firstmate=firstmate,
+                new_session_override=new_session_override,
+                slug_approval=slug_approval,
             )
         except Exception as exc:
             launch_log.record_exception(exc)
@@ -234,6 +240,7 @@ def _session_options(func):
         ),
     )(func)
     func = click.option("-b", "--bare", is_flag=True, help="Run bare tool without tmux at all")(func)
+    func = click.option("-B", "--detached", is_flag=True, help="Start or resume the session without attaching")(func)
     func = click.option("-n", "--notify", is_flag=True, help="Fire system notifications on task completion")(func)
     func = click.option(
         "-s",
@@ -324,6 +331,23 @@ def _session_options(func):
     func = click.option("-u", "--no-name", is_flag=True, help="With a label, drop the first name")(func)
     func = click.option("-S", "--session-names", is_flag=True, help="Use a first name for this launch")(func)
     func = click.option("-R", "--remote", is_flag=True, help="Run session on the default remote machine")(func)
+    func = click.option(
+        "-O",
+        "--new-session-override",
+        default="",
+        metavar="REASON",
+        help=("Start a new session although a reusable one exists for this repo; REASON says why and is recorded"),
+    )(func)
+    func = click.option(
+        "-l",
+        "--slug-approval",
+        default="",
+        metavar="TASK",
+        help=(
+            "The task that quotes the owner's approval of a descriptive slug in NAME; "
+            "an AI session needs it, a person at a terminal does not"
+        ),
+    )(func)
     func = click.option(
         *_session_identity.SPLIT_OPTS,
         "split",
@@ -418,6 +442,8 @@ def _dispatch_session(engine: str, ctx, options: dict) -> None:
         raise click.UsageError(
             f"{_session_identity.SPLIT_OPTS[1]} attaches a local tmux session in an iTerm2 split and cannot be combined with {conflict}"
         )
+    if options.get("detached") and (options.get("bare") or options.get("split")):
+        raise click.UsageError("--detached cannot be combined with --bare or --split")
     if options.get("sandbox") and options.get("unlocked"):
         raise click.UsageError("cannot combine -s/--sandbox and -U/--unlocked")
     if engine == "cx" and codex_passthrough_args(ctx.args) != ctx.args:
@@ -509,6 +535,8 @@ def _dispatch_session(engine: str, ctx, options: dict) -> None:
             os.environ.pop(_firstmate.FM_HOME_ENV, None)
         if take_over and options.get("remote"):
             remote_args = [*remote_args, _session_identity.TAKE_OVER_OPTS[1]]
+        if options.get("detached") and options.get("remote"):
+            remote_args = [*remote_args, "--detached"]
         _session_command(engine)(
             ctx,
             **options,

@@ -184,7 +184,7 @@ def _adoption_title(repo_root: Path, name: str, human: str):
     return title, reserve
 
 
-def _adopt_agy(name, repo, source, conversation, pid, tmux_session, paired_host, stopped, dry_run, yes):
+def _adopt_agy(name, repo, source, conversation, pid, tmux_session, paired_host, stopped, dry_run, yes, approval):
     from . import agy_adopt
     from .session_adopt import AdoptionError
 
@@ -209,6 +209,8 @@ def _adopt_agy(name, repo, source, conversation, pid, tmux_session, paired_host,
             agy_cfg = _config.load_config(read_only=True)
             command = agy_cfg.get("agy", {}).get("command") or "agy"
             agy_perms = _launch_permissions.resolve_launch_permissions("g", agy_cfg)
+        if adoption.create_worktree:
+            _require_slug_approval(adoption.repo, "", adoption.title, approval, dry_run=dry_run)
         if dry_run or not yes:
             action = "create" if adoption.create_worktree else "reuse"
             _out.emit(Tag.ADOPT, "adopt", f"{adoption.conversation} in {adoption.workspace}")
@@ -348,6 +350,26 @@ def _migration_stem(repo_root: Path) -> str:
     )
 
 
+def _require_slug_approval(repo_root: Path, old: str, new: str, approval: str, *, dry_run: bool) -> None:
+    """Exit 1 when an AI session renames OLD, or adopts a session (no OLD), to a title with an unapproved slug."""
+    from . import launch_reporter
+    from .session_launch import slug_gate
+
+    try:
+        stem = _migration_stem(repo_root)
+    except (_session_naming.HostAliasError, _config.ProjectPrefixError):
+        return
+    slug_gate.require_rename_approval(
+        old=old,
+        new=new,
+        stem=stem,
+        config=_config.load_config(),
+        approval=approval,
+        dry_run=dry_run,
+        reporter=launch_reporter.active(),
+    )
+
+
 def _own_name_relabel(repo_root: Path, old: str, new: str) -> tuple[str, str] | None:
     """``(first name, new label)`` when NEW only relabels OLD and keeps its first name; else None.
 
@@ -361,11 +383,11 @@ def _own_name_relabel(repo_root: Path, old: str, new: str) -> tuple[str, str] | 
     except (_session_naming.HostAliasError, _config.ProjectPrefixError):
         return None
     before, after = migrate_names.split_title(old, stem), migrate_names.split_title(new, stem)
-    if before is None or after is None or after.stem != stem or not after.label:
+    if before is None or after is None or after.stem != stem:
         return None
     if before.tail != after.tail or not after.tail.isalpha() or before.label == after.label:
         return None
-    return after.tail, after.label
+    return after.tail, after.label or ""
 
 
 def _migrate_progress(line: str) -> None:
@@ -441,7 +463,7 @@ def _migrate_one_to_name(
         if own and own.get("title") == old and _session_naming.machine_identity(host).holds(own):
             slot = replace(slot, label=own.get("label"))
         if label is not None:
-            slot = replace(slot, label=label)
+            slot = replace(slot, label=label or None)
         migrate_names.bounded_max_length(max_length, snapshot.policy)
     except (_session_naming.HostAliasError, _config.ProjectPrefixError, _names.RegistryError) as exc:
         _out.error(Tag.MIGRATE, "migrate", f"{exc}")

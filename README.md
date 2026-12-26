@@ -1,13 +1,13 @@
-# ai-cli-utils
+# Flok
 
-[![PyPI](https://img.shields.io/pypi/v/ai-cli-utils)](https://pypi.org/project/ai-cli-utils/)
-[![Python](https://img.shields.io/pypi/pyversions/ai-cli-utils)](https://pypi.org/project/ai-cli-utils/)
-[![License](https://img.shields.io/pypi/l/ai-cli-utils)](https://github.com/sergeiwallace/ai-cli-utils/blob/main/LICENSE) <!-- public-hygiene: allow -->
-[![CI](https://img.shields.io/github/actions/workflow/status/sergeiwallace/ai-cli-utils/ci.yml?label=CI)](https://github.com/sergeiwallace/ai-cli-utils/actions) <!-- public-hygiene: allow -->
+[![PyPI](https://img.shields.io/pypi/v/flok-cli)](https://pypi.org/project/flok-cli/)
+[![Python](https://img.shields.io/pypi/pyversions/flok-cli)](https://pypi.org/project/flok-cli/)
+[![License](https://img.shields.io/pypi/l/flok-cli)](https://github.com/sergeiware/flok/blob/main/LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/sergeiware/flok/ci.yml?label=CI)](https://github.com/sergeiware/flok/actions)
 [![Code style: ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![codecov](https://codecov.io/gh/sergeiwallace/ai-cli-utils/graph/badge.svg)](https://codecov.io/gh/sergeiwallace/ai-cli-utils) <!-- public-hygiene: allow -->
+[![codecov](https://codecov.io/gh/sergeiware/flok/graph/badge.svg)](https://codecov.io/gh/sergeiware/flok)
 
-Unified AI session manager and automation toolkit for Claude Code, Antigravity (`agy`), pi, and Codex.
+Unified AI session manager and automation toolkit for Claude Code, Antigravity (`agy`), pi, and Codex (published on PyPI as `flok-cli`, formerly `ai-cli-utils`).
 
 <video src="demo/demo-20260420-053045-1cdf560.mp4" autoplay loop muted playsinline width="100%"></video>
 
@@ -17,7 +17,7 @@ Run several AI coding agents in parallel, each in its own tmux session and git w
 
 ## What it does
 
-`ai-cli-utils` installs one command, `ai`, that wraps [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Antigravity (`agy`), [pi](https://github.com/badlogic/pi-mono) and [Codex](https://developers.openai.com/codex/cli/). `ai c NAME` (or `ai g`, `ai p`, `ai cx`) starts the agent in a tmux session called NAME, in the worktree `.worktrees/NAME` of the current repository, under a supervisor script that resumes the same conversation each time the agent restarts. Running the same command again attaches to the session when it is already running, and `ai c NAME -r` resumes a stopped one.
+Flok (`flok-cli` on PyPI) installs the `flok` command (with `ai` kept as a short-lived compatibility alias during transition) that wraps [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Antigravity (`agy`), [pi](https://github.com/badlogic/pi-mono) and [Codex](https://developers.openai.com/codex/cli/). `flok c NAME` (or `flok g`, `flok p`, `flok cx`; equivalently `ai c NAME`) starts the agent in a tmux session called NAME, in the worktree `.worktrees/NAME` of the current repository, under a supervisor script that resumes the same conversation each time the agent restarts. Running the same command again attaches to the session when it is already running, and `flok c NAME -r` resumes a stopped one.
 
 Around that it keeps a machine-local registry of sessions and their run state, a session-name registry shared between machines, and tools to rename, adopt, retire and delete sessions. Remote sessions run over mosh or SSH, and the agents' own conversation and memory files can be synced between machines through git.
 
@@ -53,6 +53,7 @@ A launch checks that the installed package is current, resolves the session's na
 | **Session launch** | `ai c 1`, `ai g 1`, `ai p 1`, `ai cx 1` start Claude Code, Antigravity, Pi or Codex in a named tmux session; the same command attaches to a running session, and `-r` resumes a stopped one |
 | **Auto-restart** | The session's supervisor restarts the agent when it exits, resuming the same conversation; Ctrl+C in the stop window or `ai exit-session` ends the session |
 | **Git worktree isolation** | Each session gets its own worktree, `.worktrees/NAME` on branch `wt-NAME`, so parallel sessions never share a branch |
+| **Cgroup isolation (Linux)** | On Linux with a systemd user manager, each session runs in its own `ai_cli-<session>.slice` with optional `[session.cgroup]` memory, swap, task, and CPU limits |
 | **Human session names** | `ai c` names each new session with a short human first name (for example `ada`) from a shared registry (git ref, Dolt or SQLite); `ai locate-session` finds which host holds one, and `ai reconcile-names` frees the names of retired sessions |
 | **Session migration** | `ai migrate-session OLD NEW` renames a session and carries its worktree, branch, transcripts, virtual environments, tasks and issues; `--finish` completes whatever was left while the new session ran |
 | **Session lifecycle** | `ai sessions list/stop/wind-down/relaunch` with durable run state per session; `ai -X/--restart-session` restarts a session behind safety gates; `ai sessions relaunch --boot` brings sessions back after a reboot |
@@ -91,16 +92,16 @@ sudo dnf install uv
 Then install the package:
 
 ```bash
-uv tool install ai-cli-utils
+uv tool install flok-cli
 ```
 
 Or with pipx:
 
 ```bash
-pipx install ai-cli-utils
+pipx install flok-cli
 ```
 
-If `ai` is not on your `PATH` after installing (common on a fresh macOS shell), run `uv tool update-shell` (or `pipx ensurepath`) and open a new terminal.
+If `flok` (or `ai`) is not on your `PATH` after installing (common on a fresh macOS shell), run `uv tool update-shell` (or `pipx ensurepath`) and open a new terminal.
 
 ### Windows (experimental)
 
@@ -120,7 +121,7 @@ in mind. Before installing:
    powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
    ```
 
-5. Restart Git Bash, then install the package: `uv tool install ai-cli-utils` (or `pipx install ai-cli-utils`)
+5. Restart Git Bash, then install the package: `uv tool install flok-cli` (or `pipx install flok-cli`)
 
 #### Notifications and the event bus on Windows
 
@@ -539,6 +540,11 @@ ends. `-t` refuses `-r`, `-N`,
 `-w`, `-u`, `-S`, `-F` and `-R`, each of which would name, reach or host a canonical
 session; run `ai c -t` on the remote host itself for a remote probe.
 
+When a test must exercise a canonical session, use the `test` label, for example
+`ai cx test --name NAME`. Its title has the form `myrepo-box-test-NAME`; the marker
+counts toward the session-name length limit. Automated launches detected through
+`CI` or `PYTEST_CURRENT_TEST` warn if neither the marker nor `-t` is present.
+
 Once the probe has exited, `ai retire-session <title>` removes its worktree with the same
 checks and anchors as a session home's, keeping its `probe-<title>` branch; the ordinary
 git commands (`git -C <repo> worktree remove <path>`, `git -C <repo> branch -d probe-<title>`)
@@ -563,7 +569,7 @@ read at each exit, so an edit applies at the next one. A session whose relaunch 
 owner set to `never` (`ai sessions policy <slug> never`) is not restarted either, and the
 exit says so. A running probe follows `[session] auto_restart`.
 
-#### One systemd scope per session (Linux)
+#### Per-session cgroup isolation and resource limits (Linux)
 
 On Linux with a running systemd user manager, the wrapper starts each agent in a transient
 scope under a slice of its own session, `ai_cli-<session>.slice`, with the session name
@@ -574,8 +580,27 @@ restart, environment and display wrappers still apply inside it.
 Claude Code puts the cgroup it runs every Bash tool command in, `claude-code-bash`, next to
 its own cgroup. Without a scope every session started from one service shares that cgroup
 and its memory limit, so one session's heavy command reclaims and swaps the memory of every
-other session's tools. In its own slice each session gets its own `claude-code-bash`. No
-memory limit changes; only where the agent runs.
+other session's tools. In its own slice each session gets its own `claude-code-bash`.
+
+To enforce per-session cgroup v2 resource caps, add an optional `[session.cgroup]` table to
+`config.toml`:
+
+```toml
+[session.cgroup]
+memory_high = "8G"       # Soft memory throttle (K, M, G, or T)
+memory_max = "12G"       # Hard memory cap (strictly greater than memory_high)
+memory_swap_max = "0"    # Swap limit ("0" disables swap for the session slice)
+tasks_max = 512          # Maximum processes/threads in the slice
+cpu_quota = "200%"       # CPU time quota across cores (e.g. "200%" = 2 cores)
+```
+
+Every key in `[session.cgroup]` is optional; omit the table to isolate each session in its
+own slice without setting resource caps. When one or more limits are configured, the wrapper
+applies them at runtime to `ai_cli-<session>.slice` via
+`systemctl --user set-property --runtime` right before starting the transient scope, so both
+the agent scope and any sibling tool cgroups under that slice share the cap. If
+`systemctl set-property` fails (for example when a controller is not delegated), the session
+emits a warning with the error and still starts the agent.
 
 `systemd-run --scope` executes the command in its own process, so the pid the wrapper
 records and signals is still the agent's. The wrapper uses a scope only when `systemd-run`
@@ -591,8 +616,8 @@ slice every 0.2 s for up to 10 s and stops it once it is empty, so the user mana
 empty slice. A slice that still has processes, such as one a newer session of the same name
 now uses, is never stopped. macOS, Windows and Linux without a systemd
 user manager start the agent as before. Turn scopes off with
-`[session] per_session_scope = false`; it is read when the session script is written, so an
-edit applies at the session's next launch.
+`[session] per_session_scope = false`; both `per_session_scope` and `[session.cgroup]` are
+read when the session script is written, so edits apply at the session's next launch.
 
 #### Restarting an idle Claude Code session
 
@@ -639,7 +664,8 @@ user, project and local Claude Code settings, without changing those files.
 Unknown evidence refuses. Every transcript record is scanned in 64 KiB chunks;
 a temporary disk-backed ledger matches background launches and completions across
 the entire history. Only the last 8 MiB of complete main-chain records are retained
-for turn, compaction and context checks. Missing tail evidence still refuses.
+for turn, compaction and context checks. The ledger also retains extended-window
+usage evidence by model. Missing tail evidence still refuses.
 An individual record over 8 MiB, an incomplete or malformed record, a read failure,
 a changing file, or an unmatched launch refuses with `background-work`. There is
 no history size limit. Temporary ledger files are removed after the scan.
@@ -653,15 +679,22 @@ with `background-work`; non-npx entries retain their existing behavior.
 
 Context must be at or below 20 percent, or within one assistant turn of an automatic
 compaction. Missing usage and unknown model windows do not count as zero.
-`context_window_tokens` wins over transcript window evidence. Otherwise, the latest
-main-chain assistant usage row's matching `requestedModel` takes precedence: `[1m]`
-selects 1,000,000 for known non-haiku models; an untagged request selects the base
-table window (200,000 for known models), even when `message.model` has `[1m]`.
+`context_window_tokens` wins over all session window evidence. Otherwise, `[1m]` on
+the client's `--model` option or the latest main-chain assistant usage row's
+`requestedModel` selects 1,000,000 when the answering model belongs to the same
+non-haiku family. This includes aliases such as `opus[1m]`. A matching `requestedModel`
+without the tag selects the base table window (200,000 for known models), even when
+`message.model` has `[1m]`.
 Provider prefixes through the last `anthropic.` and trailing Bedrock `-v<digits>:<digits>`
 versions are stripped when comparing bases and looking up windows. A malformed or
 mismatched request is ignored: fall back to a `[1m]` suffix on `message.model`
-(known non-haiku models only), then the model table. Unknown windows require an
-explicit override. The status line assumes 1,000,000 for the Claude 5 family, so
+(known non-haiku models only), then the model table. The session's transcript can
+raise a 200,000 window to 1,000,000 when an earlier request for the current model,
+or a compaction immediately following requests for that model, used more than
+200,000 context tokens. A pinned restart carries forward the `[1m]` suffix for a
+tagged or proven model. If the base window blocks restart, relaunch the session
+with the `[1m]` model suffix. With no session or table evidence, set an explicit
+override. The status line assumes 1,000,000 for the Claude 5 family, so
 its percentage can differ from this gate's. A manual compaction passes only
 through the percentage gate.
 
@@ -891,10 +924,12 @@ complete TOML contract example is in
 [tests/fixtures/restart_mcp_servers.toml](tests/fixtures/restart_mcp_servers.toml);
 its empty-file stamps are placeholders to replace with installation measurements.
 
-Only a matching direct child born from 0 through 60 seconds after the agent is
-allowed as a server root; its own subtree is then allowed. Unknown, late or
-unreadable roots still refuse, as do unfinished transcript tasks. Installing this
-file does not relax registry, background task, turn, context or supervisor gates.
+A matching direct child must be born at or after the agent to qualify as a server
+root. Certified entries and configured commands with arguments can match at any
+age. Configured commands without arguments match only through 60 seconds after
+the agent starts. A matched root's subtree can pass the descendant check. Unknown
+or unreadable roots and unfinished transcript tasks still refuse. An unclassified
+live descendant refusal includes only the program name.
 
 The injection adapter submits `/exit` for `mechanism = "exit"` or unavailable
 signal access. It must preserve the session when background work is reported.
@@ -1223,7 +1258,9 @@ tmux session with exactly its name while this host holds its name row), retire i
 worktree (`retire-session`), delete each anchored branch whose tip is contained in its
 upstream or `origin/main` (any other is kept and named), copy the client transcript into
 `session-deletions/` in the state directory and read it back before removing it, then
-release the name. The first refusal stops the chain with that step's own message; a
+release the name. For an Antigravity session it archives the conversation's files
+and its index entries, removes both, and prints the commands that put them back; a
+conversation that also belongs to another workspace is refused. The first refusal stops the chain with that step's own message; a
 re-run continues from the first step not yet done. Run on another host, a recorded
 remote mirror routes it to the owning host; with no mirror it prints the command to run
 there.
@@ -1467,7 +1504,9 @@ behave the same today); `never` keeps it down at boot, and an explicit
 stopping or exiting a session records why it ended and never changes its policy. Each record's
 `relaunch_set_by` says who wrote the policy. `ai sessions policy` writes `owner` and stamps
 `relaunch_changed_at`; it leaves `changed_at`, the run-state time `ai sessions list` shows as
-`CHANGED`, alone. A launch, enrolment or recovery writes `default` and never replaces an `owner`
+`CHANGED`, alone. A full exit that asks to stay down writes `exit`: the session stays down until
+someone starts it again, and that start returns it to the default. On Linux, an agent that exits
+while systemd is stopping the host is recorded as `host_reboot`, so the next boot relaunches it. A launch, enrolment or recovery writes `default` and never replaces an `owner`
 value. Probe sessions default to `never`; every other session defaults to `auto`.
 
 Older releases gave every enrolled or recovered session `never` without recording who chose it.
@@ -1977,7 +2016,7 @@ runs for remote launches, and never blocks a session after a sidecar failure. Wi
 command and continues:
 
 ```sh
-uv tool install 'agent-wake @ git+https://github.com/sergeiwallace/agent-wake@v0.1.6'  # public-hygiene: allow
+uv tool install 'agent-wake @ git+https://github.com/sergeiware/agent-wake@v0.1.6'
 ```
 
 With `mode = "session"`, each new local tmux session gets a detached `wake-watch`
@@ -2050,7 +2089,29 @@ max_timeout_seconds = 60
 attempts = 2
 timeout_seconds = 60
 max_timeout_seconds = 120
+
+[retry.restart_transcript]
+timeout_seconds = 0.25
+growth = 1.0
+max_timeout_seconds = 0.25
+delay_seconds = 0.2
+max_delay_seconds = 0.2
+jitter = 0.0
+max_total_seconds = 2
+
+[retry.restart_mcp_allowlist]
+timeout_seconds = 0.25
+growth = 1.0
+max_timeout_seconds = 0.25
+delay_seconds = 0.2
+max_delay_seconds = 0.2
+jitter = 0.0
+max_total_seconds = 2
 ```
+
+Restart checks and actions share the transcript ledger. If the transcript grows during
+a read, the retry policy controls how long they wait and how many reads they try. The
+total limits when another read can start. A read already in progress runs to completion.
 
 A key your file leaves out takes the shipped value
 ([src/ai_cli/data/retry.toml](src/ai_cli/data/retry.toml)). The template

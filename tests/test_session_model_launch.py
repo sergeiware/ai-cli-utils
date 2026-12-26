@@ -411,11 +411,11 @@ def test_given_personal_policy_when_generating_claude_session_script_then_adds_m
         "c", "myproject-agent", "c-myproject-agent", "c-myproject-", "myproject"
     )
     assert (
-        "run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --model 'sonnet[1m]' --effort medium "
+        "run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --model 'sonnet[1m]' --effort medium --remote-control myproject-agent "
         '--resume "$session_id" --name "$ai_name"'
     ) in ordinary
     assert (
-        "run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --model 'sonnet[1m]' --effort medium --name \"$ai_name\""
+        "run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --model 'sonnet[1m]' --effort medium --remote-control myproject-agent --name \"$ai_name\""
         in ordinary
     )
     assert 'run_agent claude attach "$bg_target"' in ordinary
@@ -424,7 +424,7 @@ def test_given_personal_policy_when_generating_claude_session_script_then_adds_m
         "c", "myproject-chief-1", "c-myproject-chief-1", "c-myproject-", "myproject"
     )
     assert (
-        "run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --model 'opus[1m]' --effort medium --name \"$ai_name\""
+        "run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --model 'opus[1m]' --effort medium --remote-control myproject-chief-1 --name \"$ai_name\""
         in chief_by_name
     )
 
@@ -437,7 +437,7 @@ def test_given_personal_policy_when_generating_claude_session_script_then_adds_m
         claude_args=["--model", "haiku"],
     )
     assert (
-        'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --effort medium --model haiku --name "$ai_name"'
+        'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --effort medium --remote-control myproject-agent --model haiku --name "$ai_name"'
         in overridden
     )
     assert "sonnet[1m]" not in overridden
@@ -448,11 +448,11 @@ def test_given_missing_policy_when_generating_claude_session_script_then_lines_a
     monkeypatch.delenv(firstmate.ROLE_ENV, raising=False)
     script = session_script.get_engine_script("c", "myproject-agent", "c-myproject-agent", "c-myproject-", "myproject")
     assert (
-        'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --resume "$session_id" --name "$ai_name"'
+        'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --remote-control myproject-agent --resume "$session_id" --name "$ai_name"'
         in script
     )
     assert (
-        'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --name "$ai_name"'
+        'run_agent claude $claude_perms_flag $claude_mode_settings_flag $claude_mode_settings --remote-control myproject-agent --name "$ai_name"'
         in script
     )
 

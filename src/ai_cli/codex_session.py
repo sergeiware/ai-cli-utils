@@ -59,6 +59,7 @@ PUBLISHER_ENV = "AI_CLI_CODEX_PUBLISHER"
 UPDATE_CHECK_OFF = ["-c", "check_for_update_on_startup=false"]
 """Keeps a supervised Codex from stopping at its interactive update prompt, which nothing in a detached pane can answer."""
 ATTACHED_ENV = "AI_CLI_CODEX_ATTACHED"
+ATTACHED_ENROLL_WAIT_SECONDS = 10.0
 EVENT_COMPLETION_OPTIONS = ("-E", "--event-completion")
 
 
@@ -101,6 +102,10 @@ class IdentityError(ValueError):
 
 class AttachedThreadError(IdentityError):
     """A marked hook lacks a matching enrollment for its launch."""
+
+
+class AttachedThreadPending(AttachedThreadError):
+    """The monitor has not yet identified this launch's attached thread."""
 
 
 def _thread_id(value: object) -> bool:
@@ -427,7 +432,7 @@ def confirm(path: Path, token: str, event: object) -> None:
         if ATTACHED_ENV in os.environ:
             attached = doc["in_flight"].get("attached_thread_id")
             if attached is None:
-                raise AttachedThreadError("Codex attached thread has not been enrolled")
+                raise AttachedThreadPending("Codex attached thread has not been enrolled")
             if thread != attached:
                 raise AttachedThreadError("Codex confirmation does not match the enrolled attached thread")
         if not CLIENT_VERSION.fullmatch(str(doc["in_flight"]["client_version"])):
@@ -465,7 +470,16 @@ def confirm_from_environment(args: list[str]) -> int:
         token = os.environ.get(LAUNCH_TOKEN_ENV)
         if args or not record or not token:
             raise IdentityError("missing Codex launch environment")
-        confirm(Path(record), token, json.load(sys.stdin))
+        event = json.load(sys.stdin)
+        deadline = time.monotonic() + ATTACHED_ENROLL_WAIT_SECONDS
+        while True:
+            try:
+                confirm(Path(record), token, event)
+                break
+            except AttachedThreadPending:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(min(0.05, max(0, deadline - time.monotonic())))
     except AttachedThreadError as exc:
         output.error(output.Tag.SESSION, "session", f"Codex identity unknown: {exc}.")
         return 1
@@ -475,6 +489,9 @@ def confirm_from_environment(args: list[str]) -> int:
     from .session_register import register
 
     register("codex")
+    from .session_run_state import announce_session_id
+
+    announce_session_id(os.environ.get("AI_SESSION_NAME", ""), "codex", event["session_id"])
     return 0
 
 
@@ -858,8 +875,67 @@ def _codex_launch_model_flags(session_name: str, extra_args: list[str]) -> list[
     )
 
 
+def warn_unrestored_model(extra_args: list[str]) -> None:
+    has_model, has_effort = session_model._codex_existing_overrides(session_model._iter_option_args(extra_args))
+    missing = [name for name, present in (("model", has_model), ("reasoning effort", has_effort)) if not present]
+    if missing:
+        output.warning(
+            output.Tag.SESSION,
+            "session",
+            f"Could not restore the previous {', '.join(missing)}; this resume may use different settings.",
+        )
+
+
+def resume_model_flags(thread_id: str, extra_args: list[str]) -> list[str]:
+    """Recover the last recorded turn's model settings for this exact thread."""
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", thread_id):
+        warn_unrestored_model(extra_args)
+        return []
+    paths = list((codex_home() / "sessions").rglob(f"rollout-*{thread_id}.jsonl"))
+    if len(paths) != 1:
+        warn_unrestored_model(extra_args)
+        return []
+    latest = None
+    try:
+        with paths[0].open(encoding="utf-8") as stream:
+            for line in stream:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and event.get("type") == "turn_context":
+                    payload = event.get("payload")
+                    if isinstance(payload, dict):
+                        latest = payload
+    except (OSError, UnicodeError):
+        warn_unrestored_model(extra_args)
+        return []
+    if latest is None:
+        warn_unrestored_model(extra_args)
+        return []
+    has_model, has_effort = session_model._codex_existing_overrides(session_model._iter_option_args(extra_args))
+    flags = []
+    model, effort = latest.get("model"), latest.get("effort")
+    collaboration = latest.get("collaboration_mode")
+    if effort is None and isinstance(collaboration, dict):
+        settings = collaboration.get("settings")
+        if isinstance(settings, dict):
+            effort = settings.get("reasoning_effort")
+    if not has_model and isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9._/-]+", model):
+        flags.extend(["-m", model])
+    if not has_effort and effort in ("minimal", "low", "medium", "high", "xhigh"):
+        flags.extend(["-c", f'model_reasoning_effort="{effort}"'])
+    warn_unrestored_model([*flags, *extra_args])
+    return flags
+
+
 def main(argv: list[str] | None = None) -> int:
-    from .launch_permissions import codex_permission_config, codex_permission_flags, codex_workspace_config
+    from .launch_permissions import (
+        codex_permission_config,
+        codex_permission_flags,
+        codex_workspace_config,
+        split_codex_permission_overrides,
+    )
 
     raw = list(sys.argv[1:] if argv is None else argv)
     with slot_writer_recovery.trampoline_launch_log() as close_launch_log:
@@ -923,15 +999,26 @@ def main(argv: list[str] | None = None) -> int:
                     start(Path(record))
                 except ControlBridgeUnavailableError as exc:
                     raise IdentityError(str(exc)) from exc
+                extracted_overrides, tui_extra_args = split_codex_permission_overrides(extra_args)
                 attached = _publisher_attach(
-                    args[3], config, [*codex_permission_config(sandbox=sandbox, extra_args=extra_args), *workspace]
+                    args[3],
+                    config,
+                    [
+                        *codex_permission_config(sandbox=sandbox, extra_args=extra_args),
+                        *workspace,
+                        *extracted_overrides,
+                    ],
                 )
                 own = attached or exclusive_process_flags()
                 local_permissions = [] if attached else [*perm_flags, *workspace]
-                model_flags = _codex_launch_model_flags(session_name or args[3], extra_args)
+                effective_extra = tui_extra_args if attached else extra_args
+                saved_flags = resume_model_flags(target, effective_extra) if target != "new" else []
+                model_flags = saved_flags + _codex_launch_model_flags(
+                    session_name or args[3], [*saved_flags, *effective_extra]
+                )
                 command = ["codex", "-c", config, *UPDATE_CHECK_OFF, *local_permissions, *model_flags]
                 command.extend(["resume", *own, target] if target != "new" else own)
-                command.extend(extra_args)
+                command.extend(effective_extra)
                 prompt = _take_prompt()
                 if prompt:
                     command.append(prompt)

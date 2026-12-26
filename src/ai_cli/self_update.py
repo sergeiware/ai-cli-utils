@@ -26,7 +26,7 @@ from . import config as _config
 from . import launch_reporter as _launch_reporter
 from . import output as _out
 from . import tmux_binary
-from .git_repair import GitProbeError, _git_env, pull_rebase_autostash, unmerged_paths
+from .git_repair import _git_env, pull_rebase_autostash, self_update_checkout_refusal, unmerged_paths
 from .output import Tag
 
 
@@ -48,7 +48,7 @@ def _find_aicli_project_path(config: dict) -> "Path | None":
             pkg_dir = Path(spec.origin).parent  # …/ai_cli/
             for candidate in (pkg_dir.parent, pkg_dir.parent.parent):
                 pyproject = candidate / "pyproject.toml"
-                if pyproject.exists() and "ai-cli-utils" in pyproject.read_text():
+                if pyproject.exists() and any(name in pyproject.read_text() for name in ("flok-cli", "ai-cli-utils")):
                     return candidate
     # cwd fallback — valid when the user is already in the project directory.
     # Check the project name specifically to avoid matching projects that merely
@@ -57,7 +57,7 @@ def _find_aicli_project_path(config: dict) -> "Path | None":
     cwd_pyproject = cwd / "pyproject.toml"
     if cwd_pyproject.exists():
         content = cwd_pyproject.read_text()
-        if re.search(r'^name\s*=\s*["\']ai-cli-utils["\']', content, re.MULTILINE):
+        if re.search(r'^name\s*=\s*["\'](?:flok-cli|ai-cli-utils)["\']', content, re.MULTILINE):
             return cwd
     return None
 
@@ -339,7 +339,7 @@ def _installed_release_is_newer(pyproject: Path, installed_version: str) -> bool
         project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project")
     except (OSError, ValueError):
         return False
-    if not isinstance(project, dict) or project.get("name") != "ai-cli-utils":
+    if not isinstance(project, dict) or project.get("name") not in ("flok-cli", "ai-cli-utils"):
         return False
     source = project.get("version")
     if not isinstance(source, str) or re.fullmatch(r"\d+\.\d+\.\d+", source) is None:
@@ -900,6 +900,9 @@ def _do_update_or_deploy(force_reinstall: bool, config: dict, quiet: bool = Fals
         )
         sys.exit(1)
     started = time.monotonic()
+    if refusal := self_update_checkout_refusal(project_path):
+        _out.error(Tag.UPDATE, "update", refusal)
+        sys.exit(1)
     # Restore pyproject.toml before pull — it may be dirty from an interrupted previous update
     _run_update_step(
         ["git", "checkout", "--", "pyproject.toml"],
@@ -918,27 +921,13 @@ def _do_update_or_deploy(force_reinstall: bool, config: dict, quiet: bool = Fals
     # never advances again. That is how the remote build host sat 50 commits
     # behind for five days while its disk filled — docs/bugs/stranded-autostash.md.
     pull, stranded = pull_rebase_autostash(project_path, autostash_if_clean=True)
-    # A conflicted index means the pull could not advance the checkout — whether
-    # this run caused it or a previous one did. Either way the source tree is
-    # stale and cannot be built from, and every later pull will refuse too, so
-    # this must be fatal rather than a warning that scrolls past.
-    try:
-        _conflicted = unmerged_paths(project_path)
-    except GitProbeError as e:
-        # Cannot verify; refuse rather than install from an unverifiable tree.
-        _conflicted = {f"<unverifiable: {e}>"}
-    if stranded or _conflicted:
-        detail = stranded or f"pre-existing conflict in {', '.join(sorted(_conflicted))}"
-        _out.error(
-            Tag.UPDATE,
-            "update",
-            f"{project_path} has a conflicted index ({detail}); "
-            f"git pull exited {pull.returncode}.\n"
-            f"  Refusing to install from a half-applied checkout — it would ship broken or stale code.\n"
-            f"  Nothing has been discarded. Resolve, then re-run:\n"
-            f"    git -C {project_path} status\n"
-            f"    git -C {project_path} stash list",
-        )
+    if refusal := self_update_checkout_refusal(
+        project_path,
+        pull_returncode=pull.returncode,
+        stranded=stranded,
+        unmerged_paths_fn=unmerged_paths,
+    ):
+        _out.error(Tag.UPDATE, "update", refusal)
         sys.exit(1)
     if pull.returncode != 0:
         # Tree is intact (nothing new conflicted, no autostash stranded), so the
@@ -981,7 +970,7 @@ def _do_update_or_deploy(force_reinstall: bool, config: dict, quiet: bool = Fals
         sys.exit(1)
     old_version = m.group(2).decode("utf-8", "replace")
     pulled = time.monotonic()
-    package = _project_name(original) or "ai-cli-utils"
+    package = _project_name(original) or "flok-cli"
     if not force_reinstall:
         reinstall, full_reinstall = [], []
     elif package_only:

@@ -1,0 +1,1 @@
+- An AI session can no longer start a session whose name carries a descriptive slug, or rename one to such a name. The refusal prints the launch without the slug. `-l`/`--slug-approval TASK` allows one when `[session_slug] approval_command` confirms that the task quotes the owner's approval. A person at a terminal is not affected.

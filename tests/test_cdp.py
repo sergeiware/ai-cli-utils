@@ -326,6 +326,20 @@ class TestCmdCdpStart:
         assert [arg for arg in argv if arg.startswith("--class=")] == [expected]
         assert "--incognito" not in argv
 
+    @pytest.mark.parametrize(("args", "windowless"), [([], False), (["--no-window"], True)])
+    def test_given_the_cli_when_no_window_is_asked_then_chrome_gets_no_startup_window(self, tmp_path, args, windowless):
+        with (
+            patch("ai_cli.tunnel.get_xdg_state_home", return_value=tmp_path),
+            patch("ai_cli.tunnel.get_xdg_data_home", return_value=tmp_path),
+            patch("ai_cli.tunnel._find_chrome_binary", return_value="/usr/bin/chromium"),
+            patch("ai_cli.config.load_config", return_value={}),
+            patch("subprocess.Popen", return_value=MagicMock(pid=12345)) as mock_popen,
+            patch("urllib.request.urlopen"),
+        ):
+            CliRunner().invoke(_cli_group, ["cdp", "start", *args])
+
+        assert ("--no-startup-window" in mock_popen.call_args.args[0]) is windowless
+
     def test_when_readiness_poll_times_out_then_prints_warning(self, tmp_path, capsys):
         mock_proc = MagicMock()
         mock_proc.pid = 99
@@ -550,7 +564,7 @@ class TestCmdCdpStartMacOS:
 
 
 # ---------------------------------------------------------------------------
-# _linux_display_env / Linux Popen env threading (KC-qx6)
+# _linux_display_env / Linux Popen env threading
 # ---------------------------------------------------------------------------
 
 
@@ -731,7 +745,7 @@ class TestCmdCdpStartLinuxDisplayEnv:
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux display-env resolution only applies on Linux")
 class TestCdpStartRealChromeBoundary:
-    """Real-boundary regression for KC-qx6: a mocked Popen cannot prove the CDP
+    """Real-boundary regression: a mocked Popen cannot prove the CDP
     port actually opens -- the original bug shipped with a green mocked test
     suite. This launches the real Chrome binary with the ambient display
     environment stripped, exactly as an agent-tool subprocess sees it."""
@@ -1257,6 +1271,18 @@ class TestCdpDispatch:
             (["start", "--tunnel"], {}, "_cmd_cdp_start", ((9222, True, {}), {"tunnel": True, "forward": False})),
             (["start", "-t"], {}, "_cmd_cdp_start", ((9222, True, {}), {"tunnel": True, "forward": False})),
             (["start", "-t", "-L"], {}, "_cmd_cdp_start", ((9222, True, {}), {"tunnel": True, "forward": True})),
+            (
+                ["start", "--no-window"],
+                {},
+                "_cmd_cdp_start",
+                ((9222, True, {}), {"tunnel": False, "forward": False, "no_window": True}),
+            ),
+            (
+                ["start", "-W"],
+                {},
+                "_cmd_cdp_start",
+                ((9222, True, {}), {"tunnel": False, "forward": False, "no_window": True}),
+            ),
             (["stop"], {}, "_cmd_cdp_stop", ((9222,), {"tunnel": False})),
             (["stop", "--port", "9333"], {}, "_cmd_cdp_stop", ((9333,), {"tunnel": False})),
             (["stop", "-p", "7777"], {}, "_cmd_cdp_stop", ((7777,), {"tunnel": False})),
@@ -1276,7 +1302,8 @@ class TestCdpDispatch:
                 with pytest.raises(SystemExit) as exc:
                     cli()
             calls = [(c.args, c.kwargs) for c in mock_handler.call_args_list]
-            if exc.value.code != 0 or calls != [(expected_args, {**expected_options, "profile": None})]:
+            defaults = {"no_window": False} if handler == "_cmd_cdp_start" else {}
+            if exc.value.code != 0 or calls != [(expected_args, {**defaults, **expected_options, "profile": None})]:
                 wrong.append((argv, exc.value.code, calls))
         assert wrong == []
 
@@ -1747,6 +1774,25 @@ class TestCdpStartKeepsSignIns:
         self._start(tmp_path, profile, {"restore_session": False})
 
         assert "--restore-last-session" not in self.popen.call_args.args[0]
+
+    def test_given_extra_args_when_started_then_it_appends_flags_and_expands_home(self, tmp_path, profile, monkeypatch):
+        home = tmp_path / "home"
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("USERPROFILE", str(home))
+        self._start(tmp_path, profile, {"extra_args": ["--enable-logging", "--load-extension=~/my extension"]})
+
+        assert self.popen.call_args.args[0][-2:] == ["--enable-logging", f"--load-extension={home / 'my extension'}"]
+
+    @pytest.mark.parametrize("extra_args", ["--enable-logging", ["--enable-logging", 42]])
+    def test_given_invalid_extra_args_when_started_then_it_refuses_before_launch(
+        self, tmp_path, profile, capsys, extra_args
+    ):
+        with pytest.raises(SystemExit) as exit_info:
+            self._start(tmp_path, profile, {"extra_args": extra_args})
+
+        assert exit_info.value.code == 1
+        assert "cdp.extra_args must be a list of strings" in capsys.readouterr().err
+        self.popen.assert_not_called()
 
     def test_given_many_starts_when_snapshotting_then_only_the_newest_seven_remain(self, tmp_path, profile):
         backup_root = tmp_path / "backups"

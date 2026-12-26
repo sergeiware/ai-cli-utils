@@ -11,6 +11,7 @@ from pathlib import Path
 
 import portalocker
 import pytest
+from process_wait import scaled
 
 from ai_cli.canonical_worktrees import (
     CanonicalWorktreeRegistryError,
@@ -145,7 +146,7 @@ def test_given_concurrent_readers_when_reading_canonical_registry_then_both_succ
     barrier = threading.Barrier(4)
 
     def read_once(_index: int) -> set[Path]:
-        barrier.wait(timeout=5)
+        barrier.wait(timeout=scaled(5))
         paths, _ = registered_canonical_worktrees()
         return paths
 
@@ -185,7 +186,7 @@ def test_given_active_writer_releasing_lock_when_reading_then_reader_waits_and_s
     writer = threading.Thread(target=brief_writer)
     writer.start()
     try:
-        assert locked.wait(timeout=5)
+        assert locked.wait(timeout=scaled(5))
         paths, _ = registered_canonical_worktrees(timeout=5)
     finally:
         writer.join(timeout=5)

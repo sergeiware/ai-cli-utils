@@ -828,7 +828,8 @@ def _cli_group(ctx, version, restart_session, restart_check, restart_json, event
     "-t", "--timeout", default=5.0, type=click.FloatRange(min=0), show_default=True, help="Seconds per teardown wait"
 )
 @click.option("-d", "--dry-run", is_flag=True, help="Show the verified exit without writing or signalling")
-def cmd_exit_session(name, remote, timeout, dry_run):
+@click.option("-g", "--generation", default=None, help="Exit and disable relaunch only if this generation matches")
+def cmd_exit_session(name, remote, timeout, dry_run, generation):
     import math
 
     from . import session_exit
@@ -839,6 +840,8 @@ def cmd_exit_session(name, remote, timeout, dry_run):
     try:
         mirror = session_exit.remote_mirror(name)
         if mirror:
+            if generation is not None:
+                raise ValueError("generation-guarded exit requires a local owning-host session")
             session_exit.request_remote_exit(mirror, timeout=timeout, dry_run=dry_run)
             _out.emit(
                 Tag.SESSION,
@@ -850,6 +853,8 @@ def cmd_exit_session(name, remote, timeout, dry_run):
         if remote:
             raise ValueError("remote receipts require a named remote mirror; remote exit unresolved")
         row, targets, self_exit = session_exit.resolve_exit(name)
+        if generation is not None and (not generation or row.get("generation") != generation):
+            raise ValueError("session generation changed; nothing signalled")
         name = row["name"]
         if dry_run:
             _out.emit(Tag.SESSION, "exit", f"Would exit {name}; verified targets: {targets}")
@@ -858,7 +863,13 @@ def cmd_exit_session(name, remote, timeout, dry_run):
         supervisor = session_exit.ProcessIdentity(**targets["supervisor"]) if targets.get("supervisor") else None
         tmux = session_exit.TmuxIdentity(**targets["tmux"]) if targets.get("tmux") else None
         if self_exit:
-            state.request_manual_exit(name, host=row["owning_host"], generation=row["generation"], targets=targets)
+            state.request_manual_exit(
+                name,
+                host=row["owning_host"],
+                generation=row["generation"],
+                targets=targets,
+                prevent_relaunch=generation is not None,
+            )
             _out.emit(Tag.SESSION, "exit", f"{name}: exited in registry; handing teardown to an independent worker")
             session_exit.detach_cleanup(name, host=row["owning_host"], generation=row["generation"], timeout=timeout)
             return
@@ -870,6 +881,7 @@ def cmd_exit_session(name, remote, timeout, dry_run):
             agent=agent,
             supervisor=supervisor,
             tmux=tmux,
+            prevent_relaunch=generation is not None,
         )
         if not result.complete:
             detail = (
@@ -1055,7 +1067,7 @@ def cmd_cx(ctx, **options):
 
 @_cli_group.command("upgrade", help="Upgrade a PyPI install (uv tool upgrade); local clone: ai update")
 def cmd_upgrade():
-    _out.emit(Tag.UPDATE, "update", "Upgrading ai-cli-utils...", err=True)
+    _out.emit(Tag.UPDATE, "update", "Upgrading flok-cli...", err=True)
     uv_bin = shutil.which("uv")
     if not uv_bin:
         _out.emit(
@@ -1068,7 +1080,7 @@ def cmd_upgrade():
         sys.exit(1)
     # Pass the resolved absolute path, not the bare name: on Windows a bare name is
     # not resolvable by CreateProcess/execvp and raises FileNotFoundError.
-    upgrade_args = [uv_bin, "tool", "upgrade", "ai-cli-utils"]
+    upgrade_args = [uv_bin, "tool", "upgrade", "flok-cli"]
     if _self_update._should_use_uv_link_mode_copy(uv_bin):
         upgrade_args.append("--link-mode=copy")
     _terminal._exec_handoff(uv_bin, upgrade_args, detach_on_windows=True)
@@ -1571,7 +1583,7 @@ def cmd_copier_update(dry_run, project, inspect_output, no_isolate, no_push):
 
 
 @_cli_group.command("pr-sweep", help="List open organization PRs past an age and route each to its repo's owner")
-@click.option("-o", "--owner", default="iconosys", show_default=True, help="GitHub organization to sweep")
+@click.option("-o", "--owner", default="sergeiware", show_default=True, help="GitHub organization to sweep")
 @click.option("-a", "--min-age-hours", default=24, show_default=True, type=int, help="Only PRs open at least this long")
 @click.option(
     "-t",
@@ -1964,6 +1976,9 @@ def cmd_migrate_transcript(dest, title, session_id, source, keep_source, preserv
 @click.option("-M", "--tmux-session", help="Discover the Antigravity conversation from a tmux session")
 @click.option("-R", "--paired-host", is_flag=True, help="Adopt on the paired host for a g-r- tmux slot")
 @click.option("-S", "--stopped", is_flag=True, help="Confirm Antigravity has stopped when liveness cannot be checked")
+@click.option(
+    "-l", "--slug-approval", default="", metavar="TASK", help="As in `ai c`: the task that approves a slug in the title"
+)
 def cmd_adopt_session(
     name,
     source,
@@ -1983,6 +1998,7 @@ def cmd_adopt_session(
     tmux_session,
     paired_host,
     stopped,
+    slug_approval,
 ):
     """Adopt a session's transcript, tasks, memory and worktree in one pass.
 
@@ -2012,7 +2028,7 @@ def cmd_adopt_session(
         if task_namespace:
             raise click.UsageError("Claude Code task namespace and retitle options require -e claude")
         _session_migrate_cli._adopt_agy(
-            name, repo, source, conversation, pid, tmux_session, paired_host, stopped, dry_run, yes
+            name, repo, source, conversation, pid, tmux_session, paired_host, stopped, dry_run, yes, slug_approval
         )
         return
     named_claude = engine == "claude" and repo is not None and human_name and not any(legacy_claude_options)
@@ -2084,6 +2100,8 @@ def cmd_adopt_session(
         )
         sys.exit(1)
 
+    if new_title:
+        _session_migrate_cli._require_slug_approval(repo_root, name, new_title, slug_approval, dry_run=dry_run)
     if transcript is not None:
         transcript = transcript.resolve()
         # Adoption finds a transcript by title, so make sure that lookup picks this file:
@@ -2217,6 +2235,9 @@ def cmd_adopt_session(
 @click.option("-O", "--over-limit", is_flag=True, help="With -a -T: only names longer than max_name_length")
 @click.option("-e", "--engine", help="Adopt an unmanaged session using this client's adapter")
 @click.option("-C", "--source", type=click.Path(file_okay=False, path_type=Path), help="Unmanaged session workspace")
+@click.option(
+    "-l", "--slug-approval", default="", metavar="TASK", help="As in `ai c`: the task that approves a slug in NEW"
+)
 def cmd_migrate_session(
     old,
     new,
@@ -2235,6 +2256,7 @@ def cmd_migrate_session(
     over_limit,
     engine,
     source,
+    slug_approval,
 ):
     """Move the session in slot OLD (``.worktrees/OLD``) to NEW, losing nothing.
 
@@ -2332,11 +2354,10 @@ def cmd_migrate_session(
         )
     if not old or not new:
         raise click.UsageError("OLD and NEW are both required, or use --to-name or --all --to-names")
-    relabel = (
-        None
-        if (finish or beads_only or accept_kept_hold)
-        else _session_migrate_cli._own_name_relabel(repo_root, old, new)
-    )
+    relabel = None
+    if not (finish or beads_only or accept_kept_hold):
+        _session_migrate_cli._require_slug_approval(repo_root, old, new, slug_approval, dry_run=dry_run)
+        relabel = _session_migrate_cli._own_name_relabel(repo_root, old, new)
     if relabel is not None:
         _session_migrate_cli._require_current_installed_build(dry_run=dry_run)
         name, label = relabel
@@ -2772,10 +2793,13 @@ def cmd_cdp_group():
 @click.option("-I", "--no-incognito", is_flag=True, help="Use a normal (persistent) profile")
 @click.option("-t", "--tunnel", is_flag=True, help="Start an SSH tunnel alongside Chrome")
 @click.option("-L", "--forward", is_flag=True, help="Use forward tunnel (default: reverse)")
-def cmd_cdp_start(port, profile, no_incognito, tunnel, forward):
+@click.option("-W", "--no-window", is_flag=True, help="Start with no browser window, taking no focus")
+def cmd_cdp_start(port, profile, no_incognito, tunnel, forward, no_window):
     config = _config.load_config()
     port = config.get("cdp", {}).get("port", 9222) if port is None else port
-    _tunnel._cmd_cdp_start(port, not no_incognito, config, tunnel=tunnel, forward=forward, profile=profile)
+    _tunnel._cmd_cdp_start(
+        port, not no_incognito, config, tunnel=tunnel, forward=forward, profile=profile, no_window=no_window
+    )
     sys.exit(0)
 
 

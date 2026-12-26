@@ -1,5 +1,6 @@
 """Tests for quota tracking: statusline rendering, snapshot publishing, sync, status and record."""
 
+import json
 import os
 import re
 import shutil
@@ -1379,3 +1380,60 @@ class TestQuotaStatuslinePartAdaptiveLabels:
         w_pos = clean.index("W")
         pct_pos = clean.index("42%")
         assert w_pos < pct_pos, f"Label W should precede 42% but got: {clean!r}"
+
+
+class TestQuotaStatuslineReadsTheStateFile:
+    @pytest.fixture(autouse=True)
+    def _own_state_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("ai_cli.quota._QUOTA_STATE_FILE_DEFAULT", str(tmp_path / "quota.json"))
+
+    @staticmethod
+    def _write_state(pct, *, age_seconds=0):
+        from ai_cli.quota import _quota_state_settings
+
+        now = datetime.now(UTC)
+        path = _quota_state_settings()[0]
+        path.write_text(
+            json.dumps(
+                {
+                    "seven_day_pct": pct,
+                    "seven_day_reset": int((now + timedelta(days=2)).timestamp()),
+                    "seven_day_updated_at": (now - timedelta(seconds=age_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    @staticmethod
+    def _render(capsys, rows=()):
+        import ai_cli.quota_db as qdb
+
+        for pct in rows:
+            qdb.record_quota_snapshot(usage_percent=pct)
+        with patch("ai_cli.quota._try_read_kv_snapshot", return_value=None):
+            assert quota_statusline_part() == 0
+        return capsys.readouterr().out
+
+    def test_given_a_state_reading_and_a_later_different_snapshot_when_rendered_then_the_state_reading_shows(
+        self, capsys
+    ):
+        self._write_state(35)
+
+        out = self._render(capsys, rows=[30.0])
+
+        assert "35%" in out
+        assert "30%" not in out
+        assert "\u23f1" not in out
+
+    def test_given_a_state_reading_and_no_snapshot_when_rendered_then_the_state_reading_shows(self, capsys):
+        self._write_state(35)
+
+        assert "35%" in self._render(capsys)
+
+    def test_given_an_old_state_reading_when_rendered_then_it_shows_marked_stale(self, capsys):
+        self._write_state(35, age_seconds=7200)
+
+        out = self._render(capsys, rows=[30.0])
+
+        assert "35%" in out
+        assert "\u23f1" in out

@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import uuid as uuid_module
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import NoReturn
@@ -53,14 +53,18 @@ from ..git_repair import (
 )
 from ..launch_logging import AGENT_DIAGNOSTIC_ENV, SESSION_LAUNCH_LOG_ENV, LaunchLog, record_identity
 from ..launch_reporter import LaunchReporter
-from ..output import Tag, Untagged
+from ..output import Tag
 from . import agy_once as _agy_once
 from . import claude_resume as _claude_resume
 from . import engine_command as _engine_command
 from . import identity as _session_identity
 from . import migration as _launch_migration
+from . import recorded_repo as _recorded_repo
 from . import remote as _remote_launch
+from . import reuse_gate as _reuse_gate
+from . import slug_gate as _slug_gate
 from . import terminal as _terminal
+from .engine_command import _print_agy_tmux_launch
 
 
 def _format_git_failure_detail(stderr: str | None, stdout: str | None, *, max_lines: int = 5) -> str:
@@ -166,32 +170,6 @@ def _print_launch_plan(
             )
 
 
-def _print_agy_tmux_launch(
-    record: Path,
-    cwd: Path,
-    target: str,
-    title: str,
-    command: str,
-    *,
-    sandbox: bool = False,
-    confined: bool = False,
-    extra_args: Sequence[str] = (),
-) -> None:
-    argv = _agy_session.launch_command(
-        command,
-        record,
-        cwd,
-        target,
-        title,
-        fresh=False,
-        route="paired-host-tmux" if target.startswith("g-r-") else "local-tmux",
-        sandbox=sandbox,
-        confined=confined,
-        extra_args=extra_args,
-    )
-    _out.raw(Untagged.SHELL_COMMAND, _agy_session.tmux_launch_line(target, cwd, argv))
-
-
 def _exit_missing_project_dir(project_name: str, project_dir: Path, source: str, relaunch: str) -> NoReturn:
     """Refuse the launch when the project directory it must enter is not there.
 
@@ -262,18 +240,6 @@ def _relaunch_argv(name: str, session_name: str) -> list[str]:
         argv[len(argv) - 1 - argv[::-1].index(name)] = session_name
         return argv
     return [*argv, session_name]
-
-
-def _holds_canonical_record(session_name: str) -> bool:
-    """Whether this machine's session registry holds a non-probe record for ``session_name``."""
-    try:
-        sessions = _session_registry.load_registry()["sessions"]
-    except Exception:
-        return False
-    return any(
-        record.get("kind") == "local" and record.get("name") == session_name and not record.get("probe")
-        for record in sessions
-    )
 
 
 def _track_launch(
@@ -719,7 +685,7 @@ def _check_engine_prerequisites(
         )
         if pi_warning:
             reporter.warning("mode", pi_warning)
-    if engine == "cx" and not shutil.which("codex"):
+    if engine == "cx" and not _terminal.ensure_codex_on_path():
         reporter.error("request", "codex executable not found on PATH. Install Codex, then retry.")
         sys.exit(1)
     if engine == "g":
@@ -1298,6 +1264,7 @@ def _resolve_launch_naming(
     config: dict,
     dry_run: bool,
     engine: str,
+    firstmate: bool = False,
     name: str,
     naming: "_session_identity._NamingRequest | None",
     probe: bool,
@@ -1325,20 +1292,19 @@ def _resolve_launch_naming(
                     raise _session_naming.naming_refusal(
                         "repo alias", project_prefix, f"use {registered_alias!r} for the owning repository"
                     )
-        legacy_titles = []
-        legacy_repo = None
+        legacy_titles, legacy_repo = [], None
         requested_title = _session_naming.launch_title(name)
         if requested_title.startswith(f"{project_prefix.lower()}-") and launch_naming.legacy_prefix:
             legacy_titles = (
-                [_session._session_slot_name(engine, item) for item in _session._tmux_session_names()]
-                if not bare
-                else []
+                [] if bare else [_session._session_slot_name(engine, i) for i in _session._tmux_session_names()]
             )
             legacy_repo = Path(_session.detect_repo_root() or _config._project_root(Path.cwd()))
             if (legacy_repo / ".worktrees" / requested_title).is_dir():
                 legacy_titles.append(requested_title)
         _host_alias = _session_naming.resolve_host_alias() if replay_recipe is not None else launch_naming.host_alias
-        _session_identity._refuse_alias_names(engine, naming, name, probe, reporter, project_prefix, _host_alias)
+        _session_identity._refuse_alias_names(
+            engine, naming, name, probe, reporter, project_prefix, _host_alias, firstmate=firstmate
+        )
         # Probe dispatch prepends its own marker to the user's slot or label.
         _session_naming.validate_launch_input(
             name.partition("-")[2] if probe else name,
@@ -1349,6 +1315,10 @@ def _resolve_launch_naming(
         )
         if naming and naming.custom:
             _session_naming.validate_session_text(naming.custom)
+        if _session_naming.unmarked_automated_launch(name, project_prefix, _host_alias, probe=probe):
+            reporter.warning(
+                "session", "automated test launch lacks a test marker; use the test label or -t for a probe"
+            )
     except _session_naming.HostAliasError as exc:
         reporter.error("session", str(exc))
         sys.exit(1)
@@ -1885,7 +1855,7 @@ def _launch_bare(
     # Pin the identity the tmux session script exports: the canonical name for every
     # agent, and the task-list namespace for Claude Code and Codex, so the CC task
     # panel survives process restarts and a Codex session resolves its caller.
-    os.environ["AI_SESSION_NAME"] = ai_name
+    os.environ.update(AI_SESSION_NAME=ai_name, AGENT_WAKE_SESSION=ai_name)
     if engine in ("c", "cx"):
         os.environ["CLAUDE_CODE_TASK_LIST_ID"] = ai_name
     try:
@@ -2164,7 +2134,7 @@ def _launch_once(
             )
         _terminal._exec_tmux(tmux_binary.argv_for_socket(tmux_socket, "attach-session", "-t", once_identity.session_id))
         return
-    identity_flags = ["-e", f"AI_SESSION_NAME={ai_name}"]
+    identity_flags = ["-e", f"AI_SESSION_NAME={ai_name}", "-e", f"AGENT_WAKE_SESSION={ai_name}"]
     if engine in ("c", "cx"):
         identity_flags += ["-e", f"CLAUDE_CODE_TASK_LIST_ID={ai_name}"]
     once_args = (
@@ -2640,6 +2610,8 @@ def _do_session_launch(
     take_over: bool = False,
     firstmate: bool = False,
     full_exit_boot: str = "",
+    new_session_override: str = "",
+    slug_approval: str = "",
 ) -> None:
     agent_diagnostic_path = os.environ.pop(AGENT_DIAGNOSTIC_ENV, "")
     # One reporter for every line this launch prints. Defaulting to the active one
@@ -2703,6 +2675,9 @@ def _do_session_launch(
     # engine runs fine without a project environment, and making a launch depend
     # on it is a regression that was already fixed once. So this
     # auto-installs when it can and otherwise prints remediation and continues.
+    if resume and name and replay_recipe is None and not (remote or project or project_prefix_override):
+        _recorded_repo.enter_recorded_repo(name, reporter)
+
     if not no_direnv:
         _preflight_direnv(
             config=config,
@@ -2896,6 +2871,27 @@ def _do_session_launch(
         else list(extra_args)
     )
 
+    came_over_ssh = is_remote and not _slug_gate.parent_agent()
+    if not (resume or probe or came_over_ssh or replay_recipe is not None):
+        gate = {
+            "engine": engine,
+            "project_prefix": project_prefix,
+            "config": config,
+            "firstmate": firstmate,
+            "remote": remote,
+            "dry_run": dry_run,
+            "reporter": reporter,
+        }
+        repo_alias = (project if remote and project else project_prefix).lower()
+        _slug_gate.require_approval(name=name, naming=naming, repo_alias=repo_alias, approval=slug_approval, **gate)
+        if not (agy_recovery or take_over):
+            _reuse_gate.require_reuse(
+                name=(naming and naming.custom) or name,
+                project=project or ("" if remote else _config.get_current_project_name()),
+                override=new_session_override,
+                **gate,
+            )
+
     if remote:
         _launch_on_remote_host(
             allow_partial_migration=allow_partial_migration,
@@ -2957,6 +2953,7 @@ def _do_session_launch(
         config=config,
         dry_run=dry_run,
         engine=engine,
+        firstmate=firstmate,
         name=name,
         naming=naming,
         probe=probe,
@@ -2966,7 +2963,6 @@ def _do_session_launch(
         reporter=reporter,
     )
     naming_prefix = launch_naming.prefix
-
     worktree_wanted = bool(config.get("worktree", {}).get("enabled", True)) and not no_worktree
 
     def resolve_identity(*, plan_only: bool) -> tuple[str, str]:
@@ -3168,7 +3164,7 @@ def _do_session_launch(
         split=split,
     ):
         return
-    if probe and _holds_canonical_record(session_id):
+    if probe and _recorded_repo.holds_canonical_record(session_id):
         reporter.error(
             "session",
             f"{session_id} is the title of a canonical session this machine records, and a "

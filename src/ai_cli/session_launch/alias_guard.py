@@ -7,9 +7,21 @@ import re
 import sys
 
 from .. import config as _config
+from .. import firstmate as _firstmate
 
 ANY_HOST = "*"
 _ENGINE_PREFIX = re.compile(r"^(?:cx|c|g|p|claude|gemini|pi|codex)(?:-r)?-")
+
+
+def _strip_chief_segment(value: str) -> str:
+    """Remove a launcher-composed firstmate segment prefix (for example ``fm-`` or ``fm``) from ``value``."""
+    lowered = value.lower()
+    for segment in sorted(_firstmate._session_segments(), key=len, reverse=True):
+        if lowered == segment:
+            return ""
+        if lowered.startswith(f"{segment}-"):
+            return value[len(segment) + 1 :]
+    return value
 
 
 def registered_aliases(*extra: str) -> frozenset[str]:
@@ -20,16 +32,21 @@ def registered_aliases(*extra: str) -> frozenset[str]:
     return frozenset(found)
 
 
-def alias_part(value: str, aliases: frozenset[str], host_alias: str = "") -> str:
+def alias_part(value: str, aliases: frozenset[str], host_alias: str = "", *, firstmate: bool = False) -> str:
     """The repo alias ``value`` carries, else ``""``.
 
     A title qualified as ``<alias>-<host alias>-<name>`` or ``<alias>-<index>`` is an
     existing session's identity, so only its name part is searched. Any other
     ``<alias>-...`` prefix, or an alias as a whole hyphen-separated word, is a repo alias in a NAME.
+    When ``firstmate`` is true, a launcher-composed chief segment is stripped before matching.
     """
     lowered = value.lower()
     stripped = _ENGINE_PREFIX.sub("", lowered)
     lowered = stripped if "-" in stripped else lowered
+    if firstmate:
+        lowered = _strip_chief_segment(lowered).lower()
+        if not lowered:
+            return ""
     ordered = sorted(aliases, key=len, reverse=True)
     for alias in ordered:
         if lowered == alias:
@@ -45,6 +62,10 @@ def alias_part(value: str, aliases: frozenset[str], host_alias: str = "") -> str
                 lowered = rest[len(host_alias) + 1 :]
                 break
             return alias
+    if firstmate:
+        lowered = _strip_chief_segment(lowered).lower()
+        if not lowered:
+            return ""
     parts = lowered.split("-")
     for alias in ordered:
         words = alias.split("-")
@@ -61,11 +82,15 @@ def refusal(engine: str, value: str, alias: str) -> str:
     )
 
 
-def refuse_alias_name(engine: str, value: str, reporter, *extra_aliases: str, host_alias: str = "") -> None:
+def refuse_alias_name(
+    engine: str, value: str, reporter, *extra_aliases: str, host_alias: str = "", firstmate: bool = False
+) -> None:
     """Exit 2 when ``value`` carries a repo alias; a numeric index or an empty value passes."""
+    if firstmate:
+        value = _strip_chief_segment(value)
     if not value or value.isdigit():
         return
-    alias = alias_part(value, registered_aliases(*extra_aliases), host_alias)
+    alias = alias_part(value, registered_aliases(*extra_aliases), host_alias, firstmate=firstmate)
     if alias:
         reporter.error("session", refusal(engine, value, alias))
         sys.exit(2)

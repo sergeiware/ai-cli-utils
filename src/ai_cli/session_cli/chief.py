@@ -19,6 +19,7 @@ from ..output import Tag
 from ..session_launch import claude_resume as _claude_resume
 from ..session_launch import identity as _session_identity
 from ..session_launch import launch as _session_launch
+from ..session_launch import slug_gate as _slug_gate
 from . import attach as _attach
 
 
@@ -215,6 +216,21 @@ def _prepare_chief_launch(
     except _session_naming.HostAliasError as exc:
         _out.error(Tag.FIRSTMATE, "start", f"{exc}")
         sys.exit(1)
+
+    if not options.get("resume"):
+        _slug_gate.require_approval(
+            engine=engine,
+            name=session_name,
+            naming=naming,
+            project_prefix=prefix,
+            repo_alias=prefix.lower(),
+            config=config,
+            approval=str(options.get("slug_approval") or ""),
+            firstmate=True,
+            remote=False,
+            dry_run=dry_run,
+            reporter=_launch_reporter.active(),
+        )
 
     def register(ai_name: str, tmux_target: str) -> None:
         # The key that named the home, or the home's own directory name when -H named it.

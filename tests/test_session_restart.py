@@ -24,6 +24,7 @@ import pytest
 from conftest import run_cli
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from process_ownership import owned_process
+from process_wait import scaled
 
 from ai_cli import config, internal_dispatch, main, session_script
 from ai_cli import session_restart as restart
@@ -368,6 +369,7 @@ def world(tmp_path, monkeypatch):
         ended=False,
         identities={},
         children=[],
+        client_argv=["claude"],
         signals=[],
         observer="seen",
         injected=[],
@@ -422,6 +424,8 @@ def world(tmp_path, monkeypatch):
             return [Process(102), Process(103)]
 
         def cmdline(self):
+            if self.pid == record["pid"]:
+                return state_obj.client_argv
             return ["bash", str(script), "--ai-cli-child-body"]
 
         def children(self, recursive=False):
@@ -1074,6 +1078,184 @@ def test_given_event_completion_when_restarting_then_emits_identity_without_poll
     world.listener.close.assert_called_once()
 
 
+@pytest.mark.parametrize(("command", "success"), [(["-Y"], "ready"), (["-E", "-X"], "started")])
+@pytest.mark.parametrize("extra", [None, "user", "assistant", "tool", "unfinished-command"])
+def test_given_local_command_after_turn_when_restart_requested_then_only_completed_turn_passes(
+    event_world, command, success, extra
+):
+    world = event_world
+    command_row = {"type": "user", "message": {"content": "<command-name>/reload-plugins</command-name>"}}
+    world.rows.extend(
+        [
+            {
+                "type": "user",
+                "isMeta": True,
+                "message": {"content": "<local-command-caveat>Local command</local-command-caveat>"},
+            },
+            command_row,
+            {"type": "system", "subtype": "local_command"},
+        ]
+    )
+    if extra == "unfinished-command":
+        world.rows.append(command_row)
+    elif extra:
+        world.rows.append({"type": extra, "message": {"content": "Continue"}})
+    world.write()
+
+    code, report, _ = world.cli(*command, SESSION_ID)
+
+    if extra is None:
+        assert (code, report["reason"]) == (0, success)
+    elif success == "ready":
+        assert code == 1 and report["gates"]["idle-background-transcript"] == "busy"
+    else:
+        assert (code, report["reason"], report["detail"]) == (1, "busy", "transcript has no final turn boundary")
+    assert world.signals == ([(101, signal.SIGTERM)] if extra is None and success == "started" else [])
+
+
+@pytest.mark.parametrize(("command", "success"), [(["-Y"], "ready"), (["-E", "-X"], "started")])
+@pytest.mark.parametrize("change", ["allowlist-recovers", "stamp-recovers", "stamp-stays-invalid", "stamp-replaced"])
+def test_given_mcp_file_change_when_restart_requested_then_only_current_valid_stamp_passes(
+    event_world, monkeypatch, command, success, change
+):
+    world = event_world
+    allowlist = config.get_xdg_config_home() / "restart-session.d" / "mcp-servers.toml"
+    allowlist.parent.mkdir(parents=True)
+    identity = (world.cwd / "tool").resolve()
+    valid = b"valid"
+    identity.write_bytes(valid)
+    world.children.append(
+        SimpleNamespace(
+            pid=501,
+            ppid=lambda: 101,
+            create_time=lambda: 1235,
+            cmdline=lambda: [str(identity)],
+            exe=lambda: str(identity),
+        )
+    )
+    certificate = (
+        "version = 2\n[[servers]]\nname = 'example-tool'\n"
+        f"executable = {json.dumps(str(identity))}\nargv = {json.dumps([str(identity)])}\n"
+        f"[[servers.identities]]\npath = {json.dumps(str(identity))}\nsize = {len(valid)}\n"
+        f"sha256 = '{hashlib.sha256(valid).hexdigest()}'\n"
+    ).encode()
+    allowlist.write_bytes(certificate)
+    target, restored = (allowlist, certificate) if change == "allowlist-recovers" else (identity, valid)
+    replacement = target.with_suffix(".new")
+    replacement.write_bytes(restored if change.endswith("recovers") else b"stale")
+    if change == "stamp-replaced":
+        open_path = Path.open
+
+        @contextlib.contextmanager
+        def replace_after_read(path, *args, **kwargs):
+            with open_path(path, *args, **kwargs) as source:
+                yield source
+            if replacement.exists():
+                with open_path(path, "rb") as current:
+                    assert current.read() == valid
+                replacement.replace(path)
+
+        def open_identity(path, mode="r", *args, **kwargs):
+            if path == target and mode == "rb" and replacement.exists():
+                return replace_after_read(path, mode, *args, **kwargs)
+            return open_path(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", open_identity)
+    else:
+        target.write_bytes(b"stale")
+
+    waits = []
+
+    def wait(delay):
+        assert not world.signals
+        waits.append(delay)
+        if change.endswith("recovers") and len(waits) == 1:
+            assert target.read_bytes() == b"stale"
+            replacement.replace(target)
+
+    monkeypatch.setattr(restart, "time", _ModuleView(time, sleep=wait))
+    code, report, _ = world.cli(*command, SESSION_ID)
+
+    if change.endswith("recovers"):
+        assert (code, report["reason"]) == (0, success)
+        assert len(waits) == 1
+        assert world.signals == ([(101, signal.SIGTERM)] if success == "started" else [])
+    elif success == "ready":
+        assert code == 1 and report["gates"]["background-descendants"] == "background-work"
+        assert len(waits) == 2 and not world.signals
+    else:
+        assert (code, report["reason"]) == (1, "background-work")
+        assert "identity invalid or unreadable; regenerate the allowlist" in report["detail"]
+        assert len(waits) == 2 and not world.signals
+
+
+@pytest.mark.parametrize(
+    ("command", "keeps_growing"),
+    [(["-E", "-X"], False), (["-E", "-X"], True), (["-Y"], True)],
+)
+def test_given_large_checked_transcript_when_read_races_an_append_then_retries_from_ledger(
+    event_world, monkeypatch, command, keeps_growing
+):
+    world = event_world
+    config_file = world.root / "retry" / "config.toml"
+    monkeypatch.setattr(config, "config_file_text", lambda: str(config_file))
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    config_file.write_text("[retry.restart_transcript]\nattempts = 3\ndelay_seconds = 0.125\n", encoding="utf-8")
+    launch_engine_command._write_launch_script_if_changed(
+        world.script, launch_engine_command._engine_script_from_meta(world.meta)
+    )
+    padding = b'{"type":"progress","isSidechain":true,"content":"' + b"x" * 4096 + b'"}\n'
+    original_rows = world.transcript.read_bytes()
+    world.transcript.write_bytes(padding * (restart.TAIL_LIMIT // len(padding) + 1) + original_rows)
+    code, report, _ = world.cli("-Y", SESSION_ID)
+    blocked = {gate: verdict for gate, verdict in report.get("gates", {}).items() if verdict != "PASS"}
+    assert (code, report["reason"]) == (0, "ready"), f"blocked={blocked} detail={report['detail']}"
+    assert not world.signals
+
+    appended = b'{"type":"progress"}\n'
+    with world.transcript.open("ab") as output:
+        output.write(appended)
+    open_path = Path.open
+    changed = []
+    read_sizes = []
+
+    def open_transcript(path, mode="r", *args, **kwargs):
+        source = open_path(path, mode, *args, **kwargs)
+        if path == world.transcript and mode == "rb":
+            read = source.read
+            first_read = True
+
+            def read_with_append(size=-1):
+                nonlocal first_read
+                data = read(size)
+                read_sizes.append(len(data))
+                if first_read and (keeps_growing or not changed):
+                    with open_path(path, "ab") as output:
+                        output.write(appended)
+                    changed.append(1)
+                first_read = False
+                return data
+
+            source.read = read_with_append
+        return source
+
+    monkeypatch.setattr(Path, "open", open_transcript)
+    wait = Mock()
+    monkeypatch.setattr(restart, "time", _ModuleView(time, sleep=wait))
+
+    code, report, _ = world.cli(*command, SESSION_ID)
+
+    if keeps_growing:
+        assert code == 1 and not world.signals
+        assert "transcript kept changing" in report["detail"]
+        assert len(changed) == 3 and wait.call_args_list == [((0.125,), {})] * 2
+    else:
+        assert (code, report["reason"]) == (0, "started"), report
+        assert world.signals == [(101, signal.SIGTERM)]
+        assert len(changed) == 1 and wait.call_args_list == [((0.125,), {})]
+    assert sum(read_sizes) < len(original_rows) + 20 * len(appended)
+
+
 @pytest.mark.parametrize("change", ["none", "dead", "birth", "ancestry", "supervisor"])
 def test_given_authenticated_receipt_when_identity_changes_during_exec_wait_then_bookkeeping_matches_verification(
     event_world, monkeypatch, change
@@ -1133,6 +1315,8 @@ os._exit(0)
     with owned_process(
         [direct_python, "-c", script, str(dies)], stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as child:
+        child_input, child_output = child.stdin, child.stdout
+        assert child_input is not None and child_output is not None
         birth = psutil.Process(child.pid).create_time()
         request = {
             "request_id": "test-request",
@@ -1157,8 +1341,9 @@ os._exit(0)
         monkeypatch.setattr(restart, "_launch_path", lambda *args: marker)
         # Use the same supervisor birth helper as the restart actor.
         identity = restart.probe_for().capture_identity(os.getpid())
+        assert identity is not None
         request["supervisor_identity"] = {"backend": identity.backend, "marker": identity.marker}
-        child.stdin.write(
+        child_input.write(
             json.dumps(
                 {
                     "request_id": request["request_id"],
@@ -1169,18 +1354,18 @@ os._exit(0)
             ).encode()
             + b"\n"
         )
-        child.stdin.flush()
+        child_input.flush()
         # Wait for the receipt before the bounded read starts: interpreter startup on a
         # loaded host must not consume the short unauthenticated read budget.
-        receipt = child.stdout.readline()
+        receipt = child_output.readline()
         connection = MagicMock()
-        connection.recv.side_effect = lambda size: receipt if size > 1 else child.stdout.read(size)
+        connection.recv.side_effect = lambda size: receipt if size > 1 else child_output.read(size)
         listener = MagicMock()
         listener.accept.return_value = (connection, ("127.0.0.1", 12345))
 
         def wait_eof(connection):
-            child.stdin.write(b"close\n")
-            child.stdin.flush()
+            child_input.write(b"close\n")
+            child_input.flush()
             if dies:
                 assert child.wait(timeout=20) == 0
             return True
@@ -1190,12 +1375,13 @@ os._exit(0)
             listener, request, {"relaunch_timeout_seconds": 20}, wait_eof=authenticated_wait
         )
         authenticated_wait.assert_called_once_with(connection)
+        assert report is not None
         assert report["reason"] == ("verification-failed" if dies else "started")
         if not dies:
             assert child.poll() is None
-            child.stdin.write(b"exit\n")
-            child.stdin.flush()
-            assert child.wait(timeout=5) == 0
+            child_input.write(b"exit\n")
+            child_input.flush()
+            assert child.wait(timeout=scaled(5)) == 0
 
 
 @pytest.mark.parametrize("failure", ["timeout", "exec", "identity"])
@@ -2025,6 +2211,61 @@ def test_given_locked_session_when_checked_then_all_gate_verdicts_reported(world
     assert not world.signals and not world.injected
 
 
+@pytest.mark.parametrize(
+    ("kind", "delay", "allowed"),
+    [
+        ("certified", 61, True),
+        ("configured", 61, True),
+        ("unknown", 61, False),
+        ("argumentless", 61, False),
+        ("argumentless", 60, True),
+        ("certified", -1, False),
+        ("configured", -1, False),
+    ],
+)
+def test_given_live_child_when_check_runs_then_server_identity_and_birth_determine_verdict(world, kind, delay, allowed):
+    program = world.cwd / "example-tool"
+    program.touch()
+    argument = "example-argument"
+    argv = [str(program), argument]
+    if kind == "certified":
+        directory = config.get_xdg_config_home() / "restart-session.d"
+        directory.mkdir(parents=True)
+        fixture = Path(__file__).parent / "fixtures" / "restart_mcp_servers.toml"
+        allowlist = fixture.read_text(encoding="utf-8").replace("/opt/example", world.cwd.as_posix())
+        for filename in ("python", "notifier.py", "node", "tool.js"):
+            (world.cwd / filename).touch()
+        (directory / "mcp-servers.toml").write_text(allowlist, encoding="utf-8")
+        program = world.cwd / "python"
+        argv = [program.as_posix(), "-P", (world.cwd / "notifier.py").as_posix(), "mcp-adapter"]
+    elif kind != "unknown":
+        args = [argument] if kind == "configured" else []
+        (world.cwd / ".mcp.json").write_text(
+            json.dumps({"mcpServers": {"example": {"command": str(program), "args": args}}}), encoding="utf-8"
+        )
+    started = restart.psutil.Process(world.record["pid"]).create_time()
+    world.children.append(
+        SimpleNamespace(
+            pid=123,
+            ppid=lambda: world.record["pid"],
+            create_time=lambda: started + delay,
+            cmdline=lambda: argv,
+            exe=lambda: str(program),
+        )
+    )
+
+    code, report, err = world.cli("--restart-check", SESSION_ID)
+
+    assert code == (0 if allowed else 1)
+    assert report["gates"]["background-descendants"] == ("PASS" if allowed else "background-work")
+    if not allowed:
+        assert "unclassified live descendant" in report["detail"]
+        assert program.name in report["detail"]
+        assert str(program) not in report["detail"]
+        assert all(arg not in json.dumps(report) + err for arg in argv[1:])
+    assert not world.signals and not world.injected
+
+
 def test_given_cooldown_when_second_restart_then_refusal(world):
     world.settings["restart_session"]["cooldown_seconds"] = 3600
     outcome = world.cli("-X", SESSION_ID)
@@ -2778,6 +3019,43 @@ def test_given_context_evidence_when_checked_then_conservative_window(world, kin
         assert not world.signals and not world.injected
 
 
+@pytest.mark.parametrize(
+    ("client_args", "answer", "requested", "override", "tokens", "allowed"),
+    [
+        (["--model", "opus[1m]"], "claude-opus-5-6", None, 0, 200_000, True),
+        (["--model=opus[1m]"], "claude-opus-5-6", None, 0, 200_001, False),
+        (["--model=opus[1m]"], "claude-opus-5-6", None, 0, 150_000, True),
+        (["--model", "opus[1m]"], "claude-sonnet-5-5", None, 0, 150_000, False),
+        (["--model", "opus[1m]"], "claude-sonnet-5-5", None, 0, 40_000, True),
+        (["--model", "opus"], "claude-opus-5-5", None, 0, 40_001, False),
+        ([], "claude-opus-5-6", "opus[1m]", 0, 150_000, True),
+        ([], "claude-opus-5-6", "claude-opus-5-6[1m]", 0, 150_000, True),
+        (["--model=haiku[1m]"], "claude-haiku-5-5", "haiku[1m]", 0, 150_000, False),
+        (["--model=opus[1m]"], "claude-opus-5-6", None, 200_000, 150_000, False),
+    ],
+)
+def test_given_session_model_evidence_when_check_runs_then_context_window_applies(
+    world, client_args, answer, requested, override, tokens, allowed
+):
+    world.client_argv.extend(client_args)
+    row = world.rows[0]
+    if answer == "claude-sonnet-5-5":
+        world.rows.insert(0, {**row, "message": {**row["message"], "model": "claude-opus-5-6", "id": "turn-0"}})
+    row["message"]["model"] = answer
+    row["message"]["usage"]["input_tokens"] = tokens
+    if requested is not None:
+        row["requestedModel"] = requested
+    if override:
+        world.settings["restart_session"]["context_window_tokens"] = override
+    world.write()
+
+    code, report, _ = world.cli("--restart-check", SESSION_ID)
+
+    assert code == (0 if allowed else 1)
+    assert report["gates"]["context"] == ("PASS" if allowed else "context")
+    assert not world.signals and not world.injected
+
+
 @pytest.fixture
 def context_row():
     return {
@@ -2787,6 +3065,89 @@ def context_row():
             "usage": {"input_tokens": 17_600, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 100_000},
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("evidence", "override", "allowed"),
+    [
+        ("request", 0, True),
+        ("compaction", 0, True),
+        ("different-model", 0, False),
+        ("different-model-compaction", 0, False),
+        ("sidechain", 0, False),
+        ("exact-limit", 0, False),
+        ("request", 200_000, False),
+        ("request", 2_000_000, True),
+    ],
+)
+def test_given_transcript_context_usage_when_checked_then_only_current_model_proves_window(
+    world, evidence, override, allowed
+):
+    current = world.rows[0]
+    current["message"]["usage"]["input_tokens"] = 300_000 if override == 2_000_000 else 150_000
+    historical = {
+        **current,
+        "message": {
+            **current["message"],
+            "id": "earlier-turn",
+            "usage": {"input_tokens": 10_000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 190_001},
+        },
+    }
+    if evidence.startswith("different-model"):
+        historical["message"]["model"] = "claude-sonnet-5"
+    if evidence == "sidechain":
+        historical["isSidechain"] = True
+    if evidence == "exact-limit":
+        historical["message"]["usage"]["cache_read_input_tokens"] = 190_000
+    world.rows.insert(0, historical)
+    if evidence.endswith("compaction"):
+        historical["message"]["usage"]["cache_read_input_tokens"] = 190_000
+        world.rows.insert(
+            1, {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"preTokens": 200_001}}
+        )
+    world.settings["restart_session"]["context_window_tokens"] = override
+    world.write()
+
+    code, report, _ = world.cli("--restart-check", SESSION_ID)
+    assert code == (0 if allowed else 1), report
+    assert report["gates"]["context"] == ("PASS" if allowed else "context")
+
+
+@pytest.mark.parametrize("mode", ["--restart-check", "-X"])
+def test_given_high_context_without_proof_when_restart_refuses_then_suggests_extended_model(world, mode):
+    world.rows[0]["message"]["usage"]["input_tokens"] = 150_000
+    world.write()
+
+    code, report, _ = world.cli(mode, SESSION_ID)
+    assert code == 1
+    assert "relaunch the session with the [1m] model suffix" in report.get("remedy", "")
+    assert not world.signals
+
+
+def test_given_verified_usage_when_the_ledger_tail_rolls_then_proof_still_applies(world, monkeypatch):
+    monkeypatch.setattr(restart.psutil.Process, "create_time", lambda self: 1)
+    monkeypatch.setattr(restart, "TAIL_LIMIT", 800)
+    world.rows[0]["message"]["usage"]["input_tokens"] = 200_001
+    world.write()
+    code, report, _ = world.cli("--restart-check", SESSION_ID)
+    assert code == 1 and report["gates"]["context"] == "context"
+
+    compacted = [
+        {"type": "user", "message": {"content": "x" * 650}},
+        {"type": "system", "subtype": "turn_duration", "pendingBackgroundAgentCount": 0},
+        {
+            "type": "system",
+            "subtype": "compact_boundary",
+            "compactMetadata": {"trigger": "manual", "postTokens": 90_000},
+        },
+        {"type": "user", "isCompactSummary": True, "message": {"content": "Compacted session"}},
+    ]
+    with world.transcript.open("a", encoding="utf-8") as output:
+        for row in compacted:
+            output.write(json.dumps(row) + "\n")
+
+    code, report, _ = world.cli("--restart-check", SESSION_ID)
+    assert code == 0 and report["gates"]["context"] == "PASS", report
 
 
 @pytest.fixture
@@ -3355,7 +3716,7 @@ def test_given_ac_k_3_compacted_transcript_when_read_skipped_then_settle_interva
     else:
         assert code == 1 and report["reason"] == "context"
         assert world.ticks[0] == 4 and not world.signals
-        assert "transcript was unreadable on the last pass" in report["detail"]
+        assert "transcript changed during the last read" in report["detail"]
 
 
 @pytest.mark.parametrize("queued", [False, True])
@@ -3363,6 +3724,7 @@ def test_given_ac_k_4_unreadable_transcript_when_deadline_passes_then_timeout_na
     pre_step_world, transcript_race, queued
 ):
     world = pre_step_world
+    transcript_race.failure = "unreadable"
     world.on_tick = lambda: None
     state, exit_code = ("QUEUED", 2) if queued else ("STARTED", 0)
     world.outcome = {"state": state, "submitted": True, "landing": "queued"}
@@ -3391,10 +3753,11 @@ def test_given_ac_k_4_skipped_read_when_last_pass_readable_then_timeout_omits_un
 
 
 @pytest.mark.parametrize("read_number", [1, 2, 3])
-def test_given_ac_k_5_transcript_races_when_read_before_injection_then_refuses_immediately(
+def test_given_ac_k_5_unreadable_transcript_when_read_before_injection_then_refuses_immediately(
     pre_step_world, transcript_race, read_number
 ):
     world = pre_step_world
+    transcript_race.failure = "unreadable"
     transcript_race.when = lambda: transcript_race.reads == read_number
     code, report, _ = world.cli("-X", SESSION_ID)
     assert code == 1 and report["reason"] == "background-work"
@@ -3403,10 +3766,11 @@ def test_given_ac_k_5_transcript_races_when_read_before_injection_then_refuses_i
     assert not world.injected and not world.signals and world.ticks[0] == 0
 
 
-def test_given_ac_k_5_transcript_races_when_final_assessment_reads_then_refuses_immediately(
+def test_given_ac_k_5_unreadable_transcript_when_final_assessment_reads_then_refuses_immediately(
     pre_step_world, transcript_race, monkeypatch
 ):
     world = pre_step_world
+    transcript_race.failure = "unreadable"
     transcript_race.when = lambda: False
     assess = restart.assess
 
@@ -3533,7 +3897,7 @@ def test_given_ac_l_4_finished_launch_when_no_compaction_then_timeout_describes_
     assert code == 1 and report["reason"] == "context"
     detail = "injection outcome: STARTED (exit 0); compaction wait timed out"
     if unreadable:
-        detail += "; transcript was unreadable on the last pass"
+        detail += "; transcript changed during the last read"
     assert report["detail"] == detail
     assert world.ticks[0] == 3 and not world.signals
     assert world.injected == [["inject", "%1", "/save-state"]]
@@ -3548,12 +3912,12 @@ def test_given_ac_l_5_unfinished_launch_when_read_before_injection_then_refuses_
     transcript_tail = restart.transcript_tail
     reads = 0
 
-    def read(path, since=None):
+    def read(path, since=None, **options):
         nonlocal reads
         reads += 1
         if reads == read_number:
             background_launch.start()
-        return transcript_tail(path, since)
+        return transcript_tail(path, since, **options)
 
     monkeypatch.setattr(restart, "transcript_tail", read)
     code, report, _ = world.cli("-X", SESSION_ID)

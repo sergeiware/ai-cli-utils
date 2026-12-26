@@ -483,6 +483,46 @@ def test_given_dead_fenced_target_when_command_clears_then_remedy_named_and_same
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX supervisor fixture")
+@pytest.mark.real_tmux
+@pytest.mark.parametrize("evidence", ["tagged", "usage"])
+def test_given_extended_context_when_supervisor_restarts_then_replacement_uses_extended_model(
+    supervisor_fixture, evidence
+):
+    root, _, supervisor = supervisor_fixture
+    launches = root / "launches"
+    transcript = root / "home/.claude/projects/myproject" / f"{SESSION_ID}.jsonl"
+    _wait_for(lambda: len(transcript.read_text(encoding="utf-8").splitlines()) >= 3, supervisor)
+    observed = time.monotonic()
+    _wait_for(lambda: time.monotonic() - observed >= 4, supervisor)
+    model = "claude-sonnet-4-6"
+    usage = {"input_tokens": 150_000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+    row = {"type": "assistant", "message": {"model": model, "usage": usage}}
+    with transcript.open("a", encoding="utf-8") as output:
+        if evidence == "tagged":
+            row["requestedModel"] = "sonnet[1m]"
+        else:
+            output.write(
+                json.dumps({**row, "message": {**row["message"], "usage": {**usage, "input_tokens": 200_001}}}) + "\n"
+            )
+        output.write(json.dumps(row) + "\n")
+        output.write(
+            json.dumps({"type": "system", "subtype": "turn_duration", "pendingBackgroundAgentCount": 0}) + "\n"
+        )
+    settings = {
+        "restart_session": {
+            "min_uptime_seconds": 4,
+            "settle_seconds": 0,
+            "relaunch_timeout_seconds": _PROCESS_WAIT_SECONDS,
+        }
+    }
+
+    code, out, err = run_cli(["ai", "-X", SESSION_ID, "-j"], config=settings)
+    assert (code, json.loads(out)["reason"]) == (0, "restarted"), (out, err)
+    argv = _launch_records(launches)[1]["argv"]
+    assert argv[argv.index("--model") + 1] == ("sonnet[1m]" if evidence == "tagged" else model + "[1m]")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX supervisor fixture")
 @pytest.mark.real_tmux  # Allow the fixture executable named tmux; no tmux server is used.
 @pytest.mark.parametrize("prompt", [False, True])
 @pytest.mark.parametrize("failed_resume", [False, True])

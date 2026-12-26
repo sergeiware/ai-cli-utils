@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import psutil
 import pytest
 from process_ownership import reap, spawn_owned_python
+from process_wait import scaled
 
 from ai_cli import session_bare_owner as owner
 from ai_cli import session_launch_state as launch
@@ -29,7 +30,7 @@ def test_given_bare_process_when_it_exits_then_owner_records_manual_exit(generat
     try:
         assert process.stdin is not None
         process.stdin.close()
-        process.wait(timeout=10)
+        process.wait(timeout=scaled(10))
         owner.observe(process.pid, started, "c-session-1", generation)
     finally:
         reap(process)

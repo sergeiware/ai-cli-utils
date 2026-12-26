@@ -125,6 +125,7 @@ def note(**fields):
 def hook(thread, source):
     record = Path(os.environ["AI_CLI_CODEX_SLOT_RECORD"])
     before = record.read_bytes()
+    note(hook_started=thread)
     event = {"hook_event_name": "SessionStart", "session_id": thread, "source": source,
              "cwd": os.getcwd(), "transcript_path": None}
     done = subprocess.run([sys.executable, "-m", "ai_cli.main", "internal", "codex-session-confirm"],
@@ -135,28 +136,56 @@ def hook(thread, source):
          confirmed=json.loads(after)["thread_id"])
     return done.returncode
 
+def handle_rpc(request, loaded):
+    method = request["method"]
+    params = request.get("params") or {}
+    if method == "initialize":
+        return {"userAgent": "fake-codex"}
+    if method == "initialized":
+        return None
+    if method == "config/read":
+        return {
+            "config": {
+                "permissions": None,
+                "default_permissions": None,
+                "sandbox_mode": "danger-full-access",
+                "sandbox_workspace_write": None,
+                "approval_policy": "never",
+                "approvals_reviewer": "user",
+            }
+        }
+    if method == "thread/loaded/list":
+        threads = list(loaded)
+        note(loaded_count=len(threads))
+        return {"data": threads, "nextCursor": None}
+    if method in {"thread/start", "thread/resume"}:
+        thread = params["threadId"]
+        loaded.add(thread)
+        if os.environ.get("FAKE_THREAD_SCENARIO") == "ambiguous":
+            _, extra_id, _ = json.loads(os.environ.get("FAKE_THREAD_IDS", "[null, null, null]"))
+            if extra_id:
+                loaded.add(extra_id)
+        return {
+            "thread": {"id": thread},
+            "cwd": os.getcwd(),
+            "approvalPolicy": "never",
+            "approvalsReviewer": "user",
+            "sandbox": {"type": "dangerFullAccess"},
+            "runtimeWorkspaceRoots": [],
+            "activePermissionProfile": None,
+        }
+    if method == "thread/settings/update":
+        return {}
+    if method == "turn/start":
+        return {"hookStatus": hook(params["threadId"], "startup")}
+    raise AssertionError(method)
+
 def serve_thread_protocol(connection):
     for raw in connection:
         request = json.loads(raw)
-        method = request["method"]
-        params = request.get("params", {})
-        if method == "initialize":
-            result = {"userAgent": "fake-codex"}
-        elif method == "initialized":
-            continue
-        elif method == "thread/loaded/list":
-            threads = list(loaded)
-            note(loaded_count=len(threads))
-            result = {"data": threads, "nextCursor": None}
-        elif method == "thread/start":
-            thread = params["threadId"]
-            loaded.add(thread)
-            result = {"thread": {"id": thread}}
-        elif method == "turn/start":
-            result = {"hookStatus": hook(params["threadId"], "startup")}
-        else:
-            raise AssertionError(method)
-        connection.send(json.dumps({"id": request["id"], "result": result}))
+        result = handle_rpc(request, loaded)
+        if result is not None:
+            connection.send(json.dumps({"id": request["id"], "result": result}))
 
 def rpc(connection, method, **params):
     connection.send(json.dumps({"id": 1, "method": method, "params": params}))
@@ -202,14 +231,37 @@ if args == ["--help"]:
 env = {key: bool(os.environ.get(key)) for key in ("AI_CLI_CODEX_SLOT_RECORD", "AI_CLI_CODEX_LAUNCH_TOKEN")}
 attached = "AI_CLI_CODEX_ATTACHED" in os.environ
 if "app-server" in args:
-    from websockets.sync.server import unix_serve
+    import threading
 
     listen = args[args.index("--listen") + 1]
     loaded = set()
-    with unix_serve(serve_thread_protocol, path=listen.removeprefix("unix://")) as server:
-        signal.signal(signal.SIGTERM, lambda *_: (note(engine_end=os.getpid()), os._exit(0)))
-        note(engine=os.getpid(), argv=args, ppid=os.getppid(), env=env, attached=attached)
-        server.serve_forever()
+    signal.signal(signal.SIGTERM, lambda *_: (note(engine_end=os.getpid()), os._exit(0)))
+    note(engine=os.getpid(), argv=args, ppid=os.getppid(), env=env, attached=attached)
+    if listen == "stdio://":
+        out_lock = threading.Lock()
+        workers = []
+
+        def dispatch_stdio(request):
+            result = handle_rpc(request, loaded)
+            if result is not None:
+                with out_lock:
+                    sys.stdout.write(json.dumps({"id": request["id"], "result": result}) + "\n")
+                    sys.stdout.flush()
+
+        for raw in sys.stdin:
+            if not raw.strip():
+                continue
+            worker = threading.Thread(target=dispatch_stdio, args=(json.loads(raw),), daemon=True)
+            worker.start()
+            workers.append(worker)
+        for worker in workers:
+            worker.join(timeout=1.0)
+        note(engine_end=os.getpid())
+    else:
+        from websockets.sync.server import unix_serve
+
+        with unix_serve(serve_thread_protocol, path=listen.removeprefix("unix://")) as server:
+            server.serve_forever()
     sys.exit(0)
 note(tui=args, pid=os.getpid(), env=env, keys=sorted(set(os.environ) - {"_"}), attached=attached)
 scenario = os.environ.get("FAKE_THREAD_SCENARIO", "")
@@ -221,16 +273,17 @@ if "--remote" in args:
     with unix_connect(path, close_timeout=1) as tui:
         if scenario != "empty":
             start_thread(tui, tui_id)
-        if scenario in {"before", "after", "ambiguous"}:
+        if scenario in {"early-start", "early-unenrolled"}:
+            rpc(tui, "turn/start", threadId=tui_id)
+        if scenario == "early-start":
+            wait_for_refresh()
+        if scenario in {"before", "after"}:
             with unix_connect(path, close_timeout=1) as second:
-                if scenario == "ambiguous":
-                    start_thread(second, second_id)
-                else:
-                    wait_for_refresh()
-                    start_thread(second, second_id)
-                    turns = [(second, second_id), (tui, tui_id)]
-                    for connection, thread in reversed(turns) if scenario == "after" else turns:
-                        rpc(connection, "turn/start", threadId=thread)
+                wait_for_refresh()
+                second.send(json.dumps({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "other", "version": "1"}}}))
+                denied = json.loads(second.recv(timeout=HELPER_TIMEOUT_SECONDS))
+                note(second_client_denied=bool("error" in denied))
+                rpc(tui, "turn/start", threadId=tui_id)
         refreshes = {"one-refresh": 1, "two-refreshes": 2, "three-refreshes": 3, "nine-refreshes": 9}
         if scenario in refreshes:
             wait_for_refresh(refreshes[scenario])
@@ -515,15 +568,43 @@ def _slot_binding(world) -> tuple[str, str | None, str | None]:
 
 
 @posix_only
+def test_given_session_start_before_enrollment_when_the_thread_is_proved_then_the_slot_is_confirmed(world):
+    _write_config(world, _publisher_settings(world, {"begin": [_accepted_begin(world)], "enroll": [{"sleep": 2}]}))
+
+    launch = _launch(world, scenario="early-start")
+
+    assert launch.returncode == 0, launch.stderr
+    [hook] = [entry for entry in launch.codex if entry.get("hook_started") == TUI_THREAD]
+    [enrolled] = [entry for entry in launch.publisher if entry.get("exited") == "enroll"]
+    assert hook["t"] < enrolled["t"]
+    assert _slot_binding(world) == ("confirmed", TUI_THREAD, TUI_THREAD)
+
+
+@posix_only
+def test_given_enrollment_never_succeeds_when_session_starts_then_confirmation_refuses(world):
+    pending = {"exit": 3, "status": "pending", "reason": "thread-not-loaded"}
+    _write_config(world, _publisher_settings(world, {"begin": [_accepted_begin(world)], "enroll": [pending]}))
+
+    launch = _launch(world, scenario="early-unenrolled")
+
+    assert launch.returncode == 0, launch.stderr
+    [hook] = [entry for entry in launch.codex if entry.get("hook") == TUI_THREAD]
+    [started] = [entry for entry in launch.codex if entry.get("hook_started") == TUI_THREAD]
+    assert hook["status"] == 1
+    assert hook["t"] - started["t"] >= 9
+    assert _slot_binding(world) == ("unconfirmed", None, None)
+
+
+@posix_only
 @pytest.mark.parametrize("order", ["before", "after"])
 def test_given_two_clients_when_they_run_first_turns_then_only_the_tui_confirms_the_slot(world, order):
     _write_config(world, _publisher_settings(world, {"begin": [_accepted_begin(world)]}))
 
     launch = _launch(world, scenario=order)
 
+    assert [entry["second_client_denied"] for entry in launch.codex if "second_client_denied" in entry] == [True]
     hooks = [(entry["hook"], entry["status"], entry["unchanged"]) for entry in launch.codex if "hook" in entry]
-    other, tui = (OTHER_THREAD, 1, True), (TUI_THREAD, 0, False)
-    assert hooks == ([other, tui] if order == "before" else [tui, other]), launch.stderr
+    assert hooks == [(TUI_THREAD, 0, False)], launch.stderr
     assert _slot_binding(world) == ("confirmed", TUI_THREAD, TUI_THREAD)
     assert launch.engines()[0]["attached"] is True
     assert launch.tuis()[0]["attached"] is False
@@ -594,17 +675,19 @@ def test_given_a_fresh_start_whose_first_two_enrolls_see_no_thread_when_the_thir
         'sandbox_mode="danger-full-access"',
         "app-server",
         "--listen",
-        f"unix://{_socket(world)}",
+        "stdio://",
     ]
-    assert engine["ppid"] == tui["pid"]
+    gateway_pid = launch.requests("running")[0]["enginePid"]
+    assert engine["ppid"] == gateway_pid
     assert engine["env"] == tui["env"] and all(engine["env"].values())
-    assert launch.requests("running") == [{"schemaVersion": 1, "recordId": RECORD, "enginePid": engine["engine"]}]
-    assert launch.requests("enroll")[0] == {"schemaVersion": 1, "recordId": RECORD, "enginePid": engine["engine"]}
+    assert launch.requests("running") == [{"schemaVersion": 1, "recordId": RECORD, "enginePid": gateway_pid}]
+    assert launch.requests("enroll")[0] == {"schemaVersion": 1, "recordId": RECORD, "enginePid": gateway_pid}
     assert launch.requests("finish") == [{"schemaVersion": 1, "recordId": RECORD}]
     assert launch.tui_args() == [_attached(world)]
     assert launch.notices() == 0, launch.stderr
     assert _gone(engine["engine"])
-    assert (world["short"] / "s").exists()
+    assert _gone(gateway_pid)
+    assert not (world["short"] / "s").exists()
 
 
 @posix_only

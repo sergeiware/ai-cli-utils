@@ -587,6 +587,7 @@ def exit_session(
     supervisor: ProcessIdentity | None = None,
     tmux: TmuxIdentity | None = None,
     timeout: float = 5,
+    prevent_relaunch: bool = False,
 ) -> ExitResult:
     """Persist exit before bounded cleanup; execute only on the owning host.
 
@@ -617,7 +618,9 @@ def exit_session(
             "supervisor": asdict(supervisor) if supervisor else None,
             "tmux": asdict(tmux) if tmux else None,
         }
-        saved = state.request_manual_exit(name, host=host, generation=generation, targets=targets)
+        saved = state.request_manual_exit(
+            name, host=host, generation=generation, targets=targets, prevent_relaunch=prevent_relaunch
+        )
         committed = True
         errors = []
 
@@ -791,21 +794,31 @@ def resolve_exit(name: str | None) -> tuple[dict, dict, bool]:
         targets = saved["targets"]
     else:
         supervisor = row.get("supervisor_identity") or {}
-        if supervisor.get("generation") != row["generation"]:
-            raise ValueError("supervisor identity is missing or stale; relaunch this session before using exit-session")
-        target = ProcessIdentity(supervisor["pid"], supervisor["started_at"])
-        _process(target)
         agents = [(s, t) for s, t in verified if row["name"] in (s.name, f"c-{s.name}", f"c-r-{s.name}")]
         if len(agents) > 1:
             raise ValueError("multiple agent records claim this session; refusing teardown")
         agent = agents[0][1] if agents else _verified_agent(row)
-        if agent and target.pid not in {p.pid for p in psutil.Process(agent.pid).parents()} | {agent.pid}:
-            raise ValueError("agent record is not descended from the recorded supervisor")
-        targets = {
-            "agent": asdict(agent) if agent else None,
-            "supervisor": asdict(target),
-            "tmux": supervisor.get("tmux"),
-        }
+        if supervisor.get("generation") != row["generation"]:
+            if not supervisor and agent is not None:
+                targets = {
+                    "agent": asdict(agent),
+                    "supervisor": None,
+                    "tmux": None,
+                }
+            else:
+                raise ValueError(
+                    "supervisor identity is missing or stale; relaunch this session before using exit-session"
+                )
+        else:
+            target = ProcessIdentity(supervisor["pid"], supervisor["started_at"])
+            _process(target)
+            if agent and target.pid not in {p.pid for p in psutil.Process(agent.pid).parents()} | {agent.pid}:
+                raise ValueError("agent record is not descended from the recorded supervisor")
+            targets = {
+                "agent": asdict(agent) if agent else None,
+                "supervisor": asdict(target),
+                "tmux": supervisor.get("tmux"),
+            }
     self_exit = any(t and t.get("pid") in ancestors for k, t in targets.items() if k != "tmux")
     return row, targets, self_exit
 

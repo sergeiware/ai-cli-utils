@@ -41,6 +41,7 @@ _STATE_SUBDIRECTORIES = {
     "LOCALAPPDATA": "localappdata",
     "APPDATA": "appdata",
 }
+_UNREACHABLE_NATS_SERVER = "nats://127.0.0.1:1"
 _ISOLATION_ERROR = "Cannot isolate pytest user state. Start pytest with a temporary HOME and XDG_STATE_HOME."
 _CREDENTIAL_NAME = re.compile(
     r"(^|_)(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|DSN|COOKIE|KEY)($|_)"
@@ -652,6 +653,9 @@ def interactive_terminal(monkeypatch):
     class _Terminal:
         def isatty(self) -> bool:
             return True
+
+        def fileno(self) -> int:
+            raise OSError("this terminal has no descriptor")
 
         def __getattr__(self, name):
             return getattr(sys.__stdin__, name)
@@ -2381,6 +2385,14 @@ def _reap_tmux_isolation_dirs_of_killed_runs():
 
 
 @pytest.fixture(autouse=True)
+def _no_sessions_to_reuse(monkeypatch):
+    """A launch under test sees no session to resume; the reuse gate's own tests supply theirs."""
+    from ai_cli.session_launch import reuse_gate
+
+    monkeypatch.setattr(reuse_gate, "_collect", lambda _config: ([], [], ""))
+
+
+@pytest.fixture(autouse=True)
 def _isolate_tmux_default_server(request, monkeypatch):
     """Point tmux's default server at a private, per-test directory.
 
@@ -2980,10 +2992,16 @@ def _isolate_launch_handoff_environment(monkeypatch):
     writes, so a later test in the same worker passed or failed on test order (one launch
     announced "Continuing" instead of "Starting" after another left ``AI_CLI_LAUNCH_REEXEC``).
 
-    Only these named variables, never the whole environment: anything else a test leaves
+    Inherited Codex launch identity is removed at each test boundary; a test can set its
+    own values. The runner's environment is restored after the test. Only these named
+    variables, never the whole environment: anything else a test leaves
     changed is still a leak to fix where it lives. Setting each through ``monkeypatch``
     first records its current value, or its absence, so teardown restores it.
     """
+    from ai_cli import codex_session
+
+    for name in (codex_session.SLOT_RECORD_ENV, codex_session.LAUNCH_TOKEN_ENV, codex_session.ATTACHED_ENV):
+        monkeypatch.delenv(name, raising=False)
     for name in _launch_handoff_environment():
         if name in os.environ:
             monkeypatch.setenv(name, os.environ[name])
@@ -3007,6 +3025,9 @@ def _no_real_nats_connections(request, monkeypatch):
     behaviour, JetStream handle setup); those tests patch this same name inside their own
     ``with`` block, which nests inside this fixture and therefore still wins.
 
+    A child process does not inherit this patch, so ``AI_CLI_NATS_SERVERS`` names an
+    unreachable server for those.
+
     Tests that genuinely want a live server opt out with the ``real_nats`` marker.
     """
     if request.node.get_closest_marker("real_nats"):
@@ -3021,6 +3042,7 @@ def _no_real_nats_connections(request, monkeypatch):
         raise NoServersError("NATS connections are blocked in tests")
 
     monkeypatch.setattr(nats, "connect", _refuse)
+    monkeypatch.setenv("AI_CLI_NATS_SERVERS", _UNREACHABLE_NATS_SERVER)
     yield
 
 
@@ -3245,6 +3267,16 @@ def _isolate_quota_state(tmp_path_factory, monkeypatch):
         yield
     finally:
         _qdb.set_db_path(None)
+
+
+@pytest.fixture(autouse=True)
+def _a_person_launches():
+    """Launch as a person at a terminal: a test run has none, and may itself run under an AI client."""
+    with (
+        patch("ai_cli.session_launch.slug_gate.launching_agent", return_value=None),
+        patch("ai_cli.session_launch.slug_gate.parent_agent", return_value=None),
+    ):
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -3576,8 +3608,10 @@ def hold_file_lock(path: Path):
 
     def release() -> None:
         if holder.poll() is None:
+            from process_wait import scaled
+
             holder.kill()
-            holder.wait(timeout=10)
+            holder.wait(timeout=scaled(10))
 
     try:
         assert holder.stdout is not None and holder.stdout.readline().strip() == "held"

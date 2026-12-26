@@ -96,30 +96,15 @@ bd.db
 # clone's.
 .displayid-sweep-heartbeat.json
 
-# interactions.jsonl is RETIRED (2026-10-04, AIH-bq0gl D-4,
-# docs/designs/aih-bq0gl-dolt-only-beads-stores.md in ai-harness): its 392 records were
-# imported into this store's Dolt `interactions` table, published with bd_dolt_publish.py and
-# proved present on refs/dolt/data per record, so git is no longer its only copy. Never
-# re-track it.
-#
-# issues.jsonl is DELIBERATELY NOT LISTED HERE: it is still TRACKED in this repo. Its
-# retirement is blocked by AIH-ik03t -- the redundancy proof's comments population keys on a
-# comment id that encodes created_at, which no bd write can set, so the 7 comments that existed
-# only in the committed mirror cannot be given their original identity and the proof cannot
-# reach exit 0. The 9 committed-only records, those 7 comments and the 1 committed-only
-# dependency edge WERE reconciled into the store (present by content, published to the remote);
-# only the identity axis of the guard is unsatisfiable. Do not untrack issues.jsonl until
-# AIH-ik03t is resolved.
+# interactions.jsonl is retired: the shared Dolt server holds the interactions
+# table and publishes it to refs/dolt/data on the remote. Never re-track it.
 interactions.jsonl
 
-# Both JSONL sidecars are RETIRED (AIH-bq0gl D-4, AIH-hm7xu D-1): the shared Dolt server is the store and
-# bd_dolt_publish.py (ai-harness) publishes it to refs/dolt/data on the GitHub remote. Never re-track either file.
+# Both JSONL sidecars are retired: the shared Dolt server is the store and
+# publishes it to refs/dolt/data on the remote. Never re-track either file.
 issues.jsonl
 
-# A machine-local Dolt server endpoint config, never shared (AIH-v9tbf). One machine's
-# cfg_dir committed here makes dolt_server.py refuse to infer this repo's database
-# endpoint on every OTHER machine, and that guard tests presence on disk, so untracking
-# the file is not enough -- it has to be ignored.
+# Machine-local Dolt server endpoint config, never shared across hosts.
 dolt-server-config.yaml
 
 # Added by bd (missing required patterns): the literal line `bd doctor` tests for. The

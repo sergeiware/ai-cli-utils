@@ -1135,6 +1135,89 @@ def test_given_supervisor_signal_at_agent_exit_when_terminal_ctrl_c_stops_agent_
 
 
 @pytest.mark.real_tmux
+def test_given_pending_int_and_winch_before_child_wait_when_ctrl_c_stops_agent_then_session_ends_without_relaunch(
+    real_tmux_socket: str, tmp_path: Path, supported_session_shell: str
+):
+    """SIGINT + SIGWINCH landing during a foreground command before `_supervisor_wait_for_child`
+    must not wedge GNU bash 5.x's `wait` builtin at 156 and relaunch a second agent."""
+    shell_name = Path(supported_session_shell).name
+    session_id = f"pending-winch-before-wait-{shell_name}"
+    root = tmp_path / shell_name
+    launches, events, _ = _start_stub_agent_session(
+        real_tmux_socket, root, supported_session_shell, session_id, _TOPOLOGY_AGENT
+    )
+    _tmux_run(real_tmux_socket, "kill-session", "-t", session_id)
+    _wait_for_missing_session(real_tmux_socket, session_id)
+    launches.unlink(missing_ok=True)
+    events.unlink(missing_ok=True)
+    (root / "first-interrupt").unlink(missing_ok=True)
+
+    supervisor = root / "supervisor.sh"
+    script_text = supervisor.read_text(encoding="utf-8")
+    anchor = 'rm -f "$_supervisor_child_ready_path"\n              return 0'
+    assert anchor in script_text
+    supervisor.write_text(
+        script_text.replace(
+            anchor, 'rm -f "$_supervisor_child_ready_path"\n              sleep 0.25\n              return 0', 1
+        ),
+        encoding="utf-8",
+    )
+
+    state_home = root / "state"
+    bin_dir = root / "bin"
+    environment = {
+        **os.environ,
+        "AI_CLI_TEST_EVENTS": str(events),
+        "AI_CLI_TEST_EXIT_REQUEST": str(state_home / "ai-cli-utils" / f"session-int-exit-{session_id}"),
+        "AI_CLI_TEST_INT_STATE": str(root / "first-interrupt"),
+        "AI_CLI_TEST_LAUNCHES": str(launches),
+        "AI_CLI_TEST_TMUX_SOCKET": real_tmux_socket,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+        "XDG_STATE_HOME": str(state_home),
+        "ZDOTDIR": str(_zsh_rc_free_home(root)),
+    }
+    created = _tmux_new_session(
+        real_tmux_socket,
+        session_id,
+        [supported_session_shell, str(supervisor)],
+        environment,
+        (
+            "PATH",
+            "XDG_STATE_HOME",
+            "ZDOTDIR",
+            "AI_CLI_TEST_EVENTS",
+            "AI_CLI_TEST_EXIT_REQUEST",
+            "AI_CLI_TEST_INT_STATE",
+            "AI_CLI_TEST_LAUNCHES",
+            "AI_CLI_TEST_TMUX_SOCKET",
+        ),
+    )
+    assert created.returncode == 0, created.stderr
+
+    _wait_for_lines(launches, 1)
+    pane = _tmux_run(real_tmux_socket, "display-message", "-p", "-t", session_id, "#{pane_pid}")
+    assert pane.returncode == 0, pane.stderr
+    supervisor_pid = int(pane.stdout.strip())
+
+    os.kill(supervisor_pid, signal.SIGINT)
+    os.kill(supervisor_pid, signal.SIGINT)
+    os.kill(supervisor_pid, signal.SIGWINCH)
+    time.sleep(0.35)
+
+    assert _tmux_run(real_tmux_socket, "send-keys", "-t", session_id, "C-c").returncode == 0
+    _wait_for_condition(
+        f"{session_id} to end or relaunch its agent",
+        lambda: (
+            _tmux_run(real_tmux_socket, "has-session", "-t", session_id).returncode != 0
+            or len(launches.read_text(encoding="utf-8").splitlines()) > 1
+        ),
+    )
+    assert launches.read_text(encoding="utf-8").splitlines() == ["START"]
+    assert events.read_text(encoding="utf-8").splitlines() == ["INT"]
+    _wait_for_missing_session(real_tmux_socket, session_id)
+
+
+@pytest.mark.real_tmux
 def test_given_managed_pane_with_remain_on_exit_when_process_exits_then_tmux_marks_it_dead(real_tmux_socket: str):
     _create_dead_managed_session(real_tmux_socket, "managed-pane")
 

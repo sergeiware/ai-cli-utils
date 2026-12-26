@@ -17,6 +17,7 @@ import pytest
 from click.testing import CliRunner
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from process_ownership import reap_tree, spawn_owned_python
+from process_wait import scaled
 
 from ai_cli import session_launch_state as launch_state
 from ai_cli import session_registry as registry
@@ -178,7 +179,7 @@ def test_given_codex_session_when_exit_session_names_its_canonical_name_then_it_
     assert result.exit_code == 0, result.output
     assert "not registered" not in result.output
     assert _row(name)["supervisor_exit"]["cause"] == "manual_exit"
-    supervisor.wait(timeout=3)
+    supervisor.wait(timeout=scaled(3))
 
 
 def test_given_exit_session_run_inside_the_codex_agent_when_no_name_is_given_then_it_resolves_the_session(
@@ -224,9 +225,10 @@ def _identity_env(tmp_path: Path, engine: str) -> dict[str, str]:
     end = script.index("    # END RUN STATE", start)
     harness = tmp_path / "identity.sh"
     harness.write_text(
-        f"engine={engine}\nai_name={CANONICAL}\nunset CLAUDE_CODE_TASK_LIST_ID AI_SESSION_NAME\n"
+        f"engine={engine}\nai_name={CANONICAL}\nunset CLAUDE_CODE_TASK_LIST_ID AI_SESSION_NAME AGENT_WAKE_SESSION\n"
         f"{script[start:end]}\n"
-        'printf "AI_SESSION_NAME=%s\\nCLAUDE_CODE_TASK_LIST_ID=%s\\n" "${AI_SESSION_NAME-}" "${CLAUDE_CODE_TASK_LIST_ID-}"\n',
+        'printf "AI_SESSION_NAME=%s\\nCLAUDE_CODE_TASK_LIST_ID=%s\\n" "${AI_SESSION_NAME-}" "${CLAUDE_CODE_TASK_LIST_ID-}"\n'
+        'printf "AGENT_WAKE_SESSION=%s\\n" "${AGENT_WAKE_SESSION-}"\n',
         encoding="utf-8",
     )
     done = subprocess.run(
@@ -239,7 +241,9 @@ def _identity_env(tmp_path: Path, engine: str) -> dict[str, str]:
 @posix_only
 @pytest.mark.parametrize("engine", ["c", "cx", "g", "p"])
 def test_given_any_engine_when_the_agent_starts_then_it_sees_the_canonical_session_name(tmp_path, engine):
-    assert _identity_env(tmp_path, engine)["AI_SESSION_NAME"] == CANONICAL
+    env = _identity_env(tmp_path, engine)
+
+    assert (env["AI_SESSION_NAME"], env["AGENT_WAKE_SESSION"]) == (CANONICAL, CANONICAL)
 
 
 @posix_only

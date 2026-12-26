@@ -19,6 +19,16 @@ NEWER = "66666666-7777-4888-8999-000000000000"
 SLOT = "cx-myproject-1"
 
 
+def test_given_inherited_codex_identity_when_test_starts_then_it_is_isolated_and_can_be_set(monkeypatch):
+    from ai_cli import codex_session
+
+    names = (codex_session.SLOT_RECORD_ENV, codex_session.LAUNCH_TOKEN_ENV, codex_session.ATTACHED_ENV)
+    assert all(name not in os.environ for name in names)
+    for name in names:
+        monkeypatch.setenv(name, "test-value")
+    assert all(os.environ[name] == "test-value" for name in names)
+
+
 @pytest.fixture
 def collision(tmp_path, monkeypatch):
     worktree = tmp_path / "myproject"

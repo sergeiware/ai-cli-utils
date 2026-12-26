@@ -103,6 +103,7 @@ then every `ai internal` action. For walk-throughs and configuration, see the
 | [`ai sessions _run`](#ai-sessions-_run) | Keep a local lifecycle owner around bare and once-only agent processes. |
 | [`ai sessions _sequence`](#ai-sessions-_sequence) |  |
 | [`ai sessions _supervisor-full-exit`](#ai-sessions-_supervisor-full-exit) |  |
+| [`ai sessions _sweep-inventory`](#ai-sessions-_sweep-inventory) | Return owning-host identities needed by a generation-fenced lifecycle sweep. |
 | [`ai sessions boot-unit`](#ai-sessions-boot-unit) | Manage the one-shot boot relaunch service (macOS and Linux) |
 | [`ai sessions boot-unit install`](#ai-sessions-boot-unit-install) | Write the boot relaunch service and enable it, or disable and remove it, as session_relaunch.on_boot (or -b/--on-boot) asks |
 | [`ai sessions boot-unit status`](#ai-sessions-boot-unit-status) | Report whether the boot relaunch service is installed, current and enabled |
@@ -236,6 +237,7 @@ Arguments:
 | `-M` | `--tmux-session` | `TEXT` | Discover the Antigravity conversation from a tmux session |
 | `-R` | `--paired-host` |  | Adopt on the paired host for a g-r- tmux slot |
 | `-S` | `--stopped` |  | Confirm Antigravity has stopped when liveness cannot be checked |
+| `-l` | `--slug-approval` | `TASK` | As in `ai c`: the task that approves a slug in the title  [default: ""] |
 | `-h` | `--help` |  | Show this message and exit. |
 
 ## ai assign-session-ids
@@ -322,6 +324,8 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
+| `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
 | `-u` | `--no-name` |  | With a label, drop the first name |
@@ -341,6 +345,7 @@ Arguments:
 | `-U` | `--unlocked` |  | Run fully unlocked without sandbox or approval prompts (overrides machine profile) |
 | `-s` | `--sandbox` |  | Run in sandboxed mode with approvals (overrides machine profile; default: unlocked) |
 | `-n` | `--notify` |  | Fire system notifications on task completion |
+| `-B` | `--detached` |  | Start or resume the session without attaching |
 | `-b` | `--bare` |  | Run bare tool without tmux at all |
 | `-t` | `--probe` |  | Launch a throwaway probe or test session (PREFIX-probe[-NAME]-N): no first name, a worktree outside the repository that is not a canonical session worktree, no boot relaunch |
 | `-o` | `--once` |  | Run once without tmux auto-resume loop |
@@ -415,6 +420,7 @@ Launch Chrome with a CDP port
 | `-I` | `--no-incognito` |  | Use a normal (persistent) profile |
 | `-t` | `--tunnel` |  | Start an SSH tunnel alongside Chrome |
 | `-L` | `--forward` |  | Use forward tunnel (default: reverse) |
+| `-W` | `--no-window` |  | Start with no browser window, taking no focus |
 | `-h` | `--help` |  | Show this message and exit. |
 
 ## ai cdp status
@@ -531,6 +537,8 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
+| `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
 | `-u` | `--no-name` |  | With a label, drop the first name |
@@ -550,6 +558,7 @@ Arguments:
 | `-U` | `--unlocked` |  | Run fully unlocked without sandbox or approval prompts (overrides machine profile) |
 | `-s` | `--sandbox` |  | Run in sandboxed mode with approvals (overrides machine profile; default: unlocked) |
 | `-n` | `--notify` |  | Fire system notifications on task completion |
+| `-B` | `--detached` |  | Start or resume the session without attaching |
 | `-b` | `--bare` |  | Run bare tool without tmux at all |
 | `-t` | `--probe` |  | Launch a throwaway probe or test session (PREFIX-probe[-NAME]-N): no first name, a worktree outside the repository that is not a canonical session worktree, no boot relaunch |
 | `-o` | `--once` |  | Run once without tmux auto-resume loop |
@@ -625,6 +634,7 @@ Arguments:
 | `-r` | `--remote` |  | Request an owning-host exit through the recorded remote mirror |
 | `-t` | `--timeout` | `FLOAT RANGE` | Seconds per teardown wait  [default: 5.0; x>=0] |
 | `-d` | `--dry-run` |  | Show the verified exit without writing or signalling |
+| `-g` | `--generation` | `TEXT` | Exit and disable relaunch only if this generation matches |
 | `-h` | `--help` |  | Show this message and exit. |
 
 ## ai explain-restart
@@ -701,6 +711,8 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
+| `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
 | `-u` | `--no-name` |  | With a label, drop the first name |
@@ -720,6 +732,7 @@ Arguments:
 | `-U` | `--unlocked` |  | Run fully unlocked without sandbox or approval prompts (overrides machine profile) |
 | `-s` | `--sandbox` |  | Run in sandboxed mode with approvals (overrides machine profile; default: unlocked) |
 | `-n` | `--notify` |  | Fire system notifications on task completion |
+| `-B` | `--detached` |  | Start or resume the session without attaching |
 | `-b` | `--bare` |  | Run bare tool without tmux at all |
 | `-t` | `--probe` |  | Launch a throwaway probe or test session (PREFIX-probe[-NAME]-N): no first name, a worktree outside the repository that is not a canonical session worktree, no boot relaunch |
 | `-o` | `--once` |  | Run once without tmux auto-resume loop |
@@ -1052,6 +1065,7 @@ Arguments:
 | `-O` | `--over-limit` |  | With -a -T: only names longer than max_name_length |
 | `-e` | `--engine` | `TEXT` | Adopt an unmanaged session using this client's adapter |
 | `-C` | `--source` | `DIRECTORY` | Unmanaged session workspace |
+| `-l` | `--slug-approval` | `TASK` | As in `ai c`: the task that approves a slug in NEW  [default: ""] |
 | `-h` | `--help` |  | Show this message and exit. |
 
 ## ai migrate-transcript
@@ -1157,6 +1171,8 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
+| `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
 | `-u` | `--no-name` |  | With a label, drop the first name |
@@ -1176,6 +1192,7 @@ Arguments:
 | `-U` | `--unlocked` |  | Run fully unlocked without sandbox or approval prompts (overrides machine profile) |
 | `-s` | `--sandbox` |  | Run in sandboxed mode with approvals (overrides machine profile; default: unlocked) |
 | `-n` | `--notify` |  | Fire system notifications on task completion |
+| `-B` | `--detached` |  | Start or resume the session without attaching |
 | `-b` | `--bare` |  | Run bare tool without tmux at all |
 | `-t` | `--probe` |  | Launch a throwaway probe or test session (PREFIX-probe[-NAME]-N): no first name, a worktree outside the repository that is not a canonical session worktree, no boot relaunch |
 | `-o` | `--once` |  | Run once without tmux auto-resume loop |
@@ -1192,7 +1209,7 @@ List open organization PRs past an age and route each to its repo's owner
 
 | Short | Long | Value | Description |
 |---|---|---|---|
-| `-o` | `--owner` | `TEXT` | GitHub organization to sweep  [default: iconosys] |
+| `-o` | `--owner` | `TEXT` | GitHub organization to sweep  [default: sergeiware] |
 | `-a` | `--min-age-hours` | `INTEGER` | Only PRs open at least this long  [default: 24] |
 | `-t` | `--alert-target` | `TEXT` | Session (name@host) told about PRs no session owns; without one they are only printed |
 | `-n` | `--no-notify` |  | Print the sweep and send nothing |
@@ -1754,6 +1771,18 @@ Arguments:
 | `-e` | `--explicit-start` |  | Honor explicit authorization for the initial spawn |
 | `-h` | `--help` |  | Show this message and exit. |
 
+## ai sessions _sweep-inventory
+
+```text
+ai sessions _sweep-inventory [OPTIONS]
+```
+
+Return owning-host identities needed by a generation-fenced lifecycle sweep.
+
+| Short | Long | Value | Description |
+|---|---|---|---|
+| `-h` | `--help` |  | Show this message and exit. |
+
 ## ai sessions boot-unit
 
 ```text
@@ -1922,7 +1951,7 @@ Check this host's registered sessions against tmux, checkouts, transcripts, hear
 ai sessions publish [OPTIONS]
 ```
 
-Publish a session snapshot to the configured repo. A missing snapshot or a changed publication host ID publishes immediately. Other updates wait for the debounce window.
+Publish a session snapshot to the configured repo. A missing snapshot or a changed publication host ID publishes immediately. Other updates wait for the debounce window. An unchanged snapshot is published again after `heartbeat_seconds` (10 minutes by default), and `ai sessions list` marks a snapshot stale after 2.5 times that.
 
 | Short | Long | Value | Description |
 |---|---|---|---|
@@ -2532,6 +2561,7 @@ Machine-to-machine actions the session scripts, hooks and remote launches run. T
 | `ai internal get-version` | Print the installed ai-cli-utils version |
 | `ai internal name-codex-session <tmux_session> <ai_name> [-p\|--prompt-file FILE] \| -f\|--fifo FIFO <ai_name>` | Name a new Codex session, reporting into the launch log |
 | `ai internal notify <session_id> <message>` | Send a desktop notification for a session |
+| `ai internal announce-sessions` | Run the session start command for every agent already running |
 | `ai internal open-vscode-remote <authority> <absolute_path> [line]` | Open a file on a remote host in VS Code |
 | `ai internal prepare-project-env <directory> [<tmux_session>]` | Approve and load the project's direnv environment before a session starts |
 | `ai internal progress <tag> <operation> <terminal\|plain> <attempt> <started> <reason>` | Print one progress line for a step a session script is retrying |
@@ -2547,6 +2577,7 @@ Machine-to-machine actions the session scripts, hooks and remote launches run. T
 | `ai internal resolve-background-target <cwd> <ai_name> [<tmux_session>] [--resume-follows] [--prompted] [--defer-hold-warning] [--session-id=UUID] [--held-seconds=N] [--hold-attempt=N] [--relaunch-started-at=SECONDS]` | Print the background session a launch should attach to, or exit with the hold or stopped status |
 | `ai internal resolve-chief-session [--machine-key KEY] [--fm-home DIR] [--name NAME]` | Print the running firstmate session as JSON, or exit 1 when none runs here |
 | `ai internal resolve-codex-display` | Print the display variables a Codex session needs |
+| `ai internal resolve-pi-session <cwd> <ai_name>` | Print the Pi session id a session opens |
 | `ai internal resolve-codex-session <ai_name>` | Print the Codex thread a session resumes |
 | `ai internal resolve-continue-target <cwd> <ai_name> [--restart]` | Print the Claude Code transcript a resume or restart continues |
 | `ai internal resolve-host-env` | Print where the host environment came from, and the host name |

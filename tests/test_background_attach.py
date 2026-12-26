@@ -23,6 +23,7 @@ import posix_shell
 import psutil
 import pytest
 from process_ownership import exited_pid, owned_process, spawn_owned
+from process_wait import scaled
 
 from ai_cli import background_attach, session_restart
 from ai_cli.internal_dispatch import handle_internal
@@ -88,7 +89,7 @@ def test_given_session_identity_when_calling_daemon_client_then_child_has_no_ide
             text=True,
             env=kwargs.get("env"),
         )
-        stdout, stderr = child.communicate(timeout=10)
+        stdout, stderr = child.communicate(timeout=scaled(10))
         return subprocess.CompletedProcess(argv, child.returncode, stdout, stderr)
 
     monkeypatch.setattr(subprocess, "run", run)

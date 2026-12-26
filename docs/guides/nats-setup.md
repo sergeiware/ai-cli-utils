@@ -113,6 +113,8 @@ Multiple servers (cluster):
 nats_servers = ["nats://server1:4222", "nats://server2:4222"]
 ```
 
+`AI_CLI_NATS_SERVERS` (comma-separated) overrides `nats_servers` for one process and everything it starts. The test suite sets it to a closed port, so that a session launched by a test cannot reach your server.
+
 ---
 
 ## Enabling JetStream

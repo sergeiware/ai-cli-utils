@@ -397,7 +397,7 @@ def _linux_display_env(x11_socket_dir: Path | None = None) -> dict[str, str]:
     ``XAUTHORITY`` even though a real graphical session is running for this user.
     Without them, Chrome's Ozone platform auto-detection falls back to X11, finds
     no ``$DISPLAY``, and exits immediately -- the CDP port never opens, independent
-    of retry duration (KC-qx6). Only fill in what is genuinely missing from the
+    of retry duration. Only fill in what is genuinely missing from the
     caller's own environment; never override an explicit value.
 
     Returns an empty dict off Linux, and the early return is load-bearing rather
@@ -680,7 +680,14 @@ def _cmd_cdp_start(
     *,
     profile_directory: str | None = None,
     profile: str | None = None,
+    no_window: bool = False,
 ) -> None:
+    cdp_cfg = config.get("cdp", {})
+    extra_args = cdp_cfg.get("extra_args", [])
+    if not isinstance(extra_args, list) or any(not isinstance(arg, str) for arg in extra_args):
+        _out.error(Tag.TUNNEL, "start", "cdp.extra_args must be a list of strings")
+        sys.exit(1)
+
     state_dir = _cdp_state_dir(profile)
     pid_file = state_dir / f"cdp-{port}.pid"
     attestation_file = cdp_attestation_path(state_dir, port)
@@ -725,7 +732,6 @@ def _cmd_cdp_start(
         )
         sys.exit(1)
 
-    cdp_cfg = config.get("cdp", {})
     try:
         user_data_dir, profile_name, _profile_path, sentinel_path = _resolve_cdp_profile_paths(
             cdp_cfg, profile_directory, profile=profile
@@ -768,6 +774,8 @@ def _cmd_cdp_start(
         # endpoint already requires local access.
         "--remote-allow-origins=*",
     ]
+    if no_window:
+        chrome_args.append("--no-startup-window")
     if incognito:
         chrome_args.append("--incognito")
     elif cdp_cfg.get("restore_session", True):
@@ -775,6 +783,11 @@ def _cmd_cdp_start(
     password_store = cdp_cfg.get("password_store")
     if password_store:
         chrome_args.append(f"--password-store={password_store}")
+    if sys.platform.startswith("linux"):
+        chrome_args.append(f"--class={cdp_cfg.get('wm_class', 'cdp-chrome')}")
+    for arg in extra_args:
+        flag, separator, value = arg.partition("=")
+        chrome_args.append(f"{flag}{separator}{Path(value).expanduser()}" if value.startswith("~/") else arg)
 
     state_dir.mkdir(parents=True, exist_ok=True)
     pid: int | None = None
@@ -789,7 +802,6 @@ def _cmd_cdp_start(
     else:
         popen_env = None
         if sys.platform.startswith("linux"):
-            chrome_args.append(f"--class={cdp_cfg.get('wm_class', 'cdp-chrome')}")
             popen_env = {**os.environ, **launch_env}
         proc = subprocess.Popen(
             [chrome, *chrome_args],

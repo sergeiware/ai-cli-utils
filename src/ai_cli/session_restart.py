@@ -31,7 +31,7 @@ import tomllib
 import uuid
 from collections import Counter, deque
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypeGuard
@@ -39,7 +39,7 @@ from typing import TypeGuard
 import portalocker
 import psutil
 
-from . import config, health_pacing, session_health, session_run_state, tmux_binary
+from . import config, health_pacing, retry, session_health, session_run_state, tmux_binary
 from ._claude_registration import (
     CLAUDE_DIGEST_SCHEME,
     RegistrationIdentities,
@@ -52,33 +52,42 @@ from .process_probe import ProcessIdentity, StartTimeMatch, normalize_proc_start
 
 TAIL_LIMIT = 8 * 1024 * 1024
 CHUNK_SIZE = 64 * 1024
-LEDGER_SCHEMA = 3
+LEDGER_SCHEMA = 4
 BACKGROUND_MARKERS = (b"backgroundTaskId", b"async_launched", b"task-notification")
 _LEDGER_TASK_STATES = frozenset({(0, 0), (0, 1), (1, 0), (1, 1)})
 POLL_SECONDS = 0.2
 RESTART_PIN_PROTOCOL = "restart-pin-v1"
 START_RECEIPT_READ_TIMEOUT_SECONDS = 0.25
 # These base windows match the existing statusline model table. Unknown models
-# require an explicit window; extended windows need a known tag or override.
+# require an explicit window.
 MODEL_WINDOWS = {
     "claude-opus-4-6": 200_000,
     "claude-opus-4-7": 200_000,
     "claude-opus-4-8": 200_000,
     "claude-sonnet-4-6": 200_000,
     "claude-opus-5-5": 200_000,
+    "claude-opus-5-6": 200_000,
     "claude-fable-5-1": 200_000,
+    "claude-fable-5-2": 200_000,
     "claude-sonnet-5": 200_000,
     "claude-sonnet-5-5": 200_000,
+    "claude-sonnet-5-6": 200_000,
     "claude-haiku-4-5": 200_000,
     "claude-haiku-5-5": 200_000,
 }
 
 
 class Refusal(Exception):
-    def __init__(self, reason: str, detail: str = ""):
+    def __init__(self, reason: str, detail: str = "", *, remedy: str = ""):
         self.reason = reason
         self.detail = detail
+        self.remedy = remedy
         super().__init__(reason)
+
+
+class _UnclassifiedDescendant(Refusal):
+    def __init__(self, program: str):
+        super().__init__("background-work", f"unclassified live descendant: {program!r}")
 
 
 def _object(path: Path) -> dict:
@@ -322,10 +331,42 @@ class _TranscriptTail(list[dict]):
     """Rows whose full history has already passed background verification."""
 
     skipped: int = 0
+    extended_models: set[str]
+    context_model: str
+
+
+@dataclass
+class _ContextProof:
+    extended_models: set[str] = field(default_factory=set)
+    latest_model: str = ""
+    follows_request: bool = False
+
+    def observe(self, row: dict) -> None:
+        if row.get("subtype") == "compact_boundary":
+            tokens = row.get("compactMetadata", {}).get("preTokens")
+            if self.follows_request and self.latest_model and _number(tokens) and tokens > 200_000:
+                self.extended_models.add(self.latest_model)
+            self.follows_request = False
+        elif row.get("type") == "assistant":
+            message = row.get("message", {})
+            usage = message.get("usage")
+            if usage is None:
+                return
+            model = message.get("model")
+            base = _base_model(model) if isinstance(model, str) else ""
+            self.latest_model = base if MODEL_WINDOWS.get(base) == 200_000 else ""
+            self.follows_request = True
+            tokens = _usage_tokens(usage)
+            if self.latest_model and tokens is not None and tokens > 200_000:
+                self.extended_models.add(self.latest_model)
 
 
 class _UnreadableTranscript(Refusal):
     """Transcript evidence is unavailable, rather than positive background work."""
+
+
+class _ChangingTranscript(_UnreadableTranscript):
+    pass
 
 
 class _UnfinishedBackgroundLaunch(Refusal):
@@ -358,6 +399,10 @@ def _ledger_resume(path: Path, source, status: os.stat_result, since: float | No
             or not isinstance(state["tasks"], dict)
             or not all(tuple(value) in _LEDGER_TASK_STATES for value in state["tasks"].values())
             or not isinstance(state["tail"], list)
+            or not isinstance(state["extended_models"], list)
+            or not all(MODEL_WINDOWS.get(model) == 200_000 for model in state["extended_models"])
+            or (state["context_model"] != "" and MODEL_WINDOWS.get(state["context_model"]) != 200_000)
+            or type(state["follows_request"]) is not bool
             or not all(
                 isinstance(item, list) and len(item) == 2 and isinstance(item[0], dict) and type(item[1]) is int
                 for item in state["tail"]
@@ -382,6 +427,7 @@ def _ledger_save(
     retention_days: int,
     since: float | None,
     skipped: int,
+    proof: _ContextProof,
 ) -> None:
     target = _ledger_path(path)
     state = {
@@ -400,6 +446,9 @@ def _ledger_save(
         },
         "tail": [[row, length] for row, length in tail],
         "skipped": skipped,
+        "extended_models": sorted(proof.extended_models),
+        "context_model": proof.latest_model,
+        "follows_request": proof.follows_request,
     }
     with contextlib.suppress(OSError, ValueError, TypeError):
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -438,9 +487,27 @@ def _launch_floor(record: dict) -> float | None:
         return None
 
 
-def record_tail(record: dict, **options) -> list[dict]:
-    """``transcript_tail`` for a registry record, ignoring background launches older than its live process."""
-    return transcript_tail(transcript_path(record), _launch_floor(record), **options)
+def record_tail(record: dict, *, path: Path | None = None, retry_changes: bool = True) -> list[dict]:
+    path = transcript_path(record) if path is None else path
+    since = _launch_floor(record)
+    retention_days = _health_settings(config.load_config(read_only=True))["ledger_retention_days"]
+
+    def read(_attempt: retry.Attempt | None = None) -> list[dict]:
+        return transcript_tail(path, since, incremental=True, retention_days=retention_days)
+
+    if not retry_changes:
+        return read()
+    try:
+        return retry.run(
+            "restart_transcript",
+            read,
+            transient=lambda exc: isinstance(exc, _ChangingTranscript),
+            sleep=time.sleep,
+        )
+    except retry.RetryExhaustedError as exc:
+        raise _ChangingTranscript(
+            "background-work", f"transcript kept changing during reads ({exc.attempts} attempts)"
+        ) from exc
 
 
 def transcript_tail(
@@ -462,6 +529,7 @@ def transcript_tail(
     resumed: dict | None = None
     last_line: bytes | None = None
     skipped = 0
+    proof = _ContextProof()
     try:
         # An on-disk ledger bounds memory even when the history contains many tasks,
         # including notifications recorded before their corresponding launch rows.
@@ -482,6 +550,9 @@ def transcript_tail(
                         tail.extend((row, length) for row, length in resumed["tail"])
                         tail_size = sum(length for _, length in tail)
                         skipped = resumed["skipped"]
+                        proof = _ContextProof(
+                            set(resumed["extended_models"]), resumed["context_model"], resumed["follows_request"]
+                        )
                         seen = True
                     source.seek(start)
                     remaining = before.st_size - start
@@ -490,6 +561,8 @@ def transcript_tail(
                     while remaining:
                         chunk = source.read(min(CHUNK_SIZE, remaining))
                         if not chunk:
+                            if os.fstat(source.fileno()).st_size != before.st_size:
+                                raise _ChangingTranscript("background-work", "transcript changed during read")
                             raise ValueError("short transcript read")
                         remaining -= len(chunk)
                         lines = (pending + chunk).split(b"\n")
@@ -511,7 +584,16 @@ def transcript_tail(
                                 if any(marker in line for marker in BACKGROUND_MARKERS):
                                     if incremental and last_line is not None and seen:
                                         _ledger_save(
-                                            path, before, offset, last_line, tasks, tail, retention_days, since, skipped
+                                            path,
+                                            before,
+                                            offset,
+                                            last_line,
+                                            tasks,
+                                            tail,
+                                            retention_days,
+                                            since,
+                                            skipped,
+                                            proof,
                                         )
                                     raise
                                 row = None
@@ -533,18 +615,20 @@ def transcript_tail(
                                     (task_id, int(not completed), int(completed)),
                                 )
                             if not row.get("isSidechain"):
+                                proof.observe(row)
                                 length = len(line) + 1
                                 tail.append((row, length))
                                 tail_size += length
                                 while tail_size > TAIL_LIMIT and tail:
                                     tail_size -= tail.popleft()[1]
                     after = os.fstat(source.fileno())
+                    changed = (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
                     if (
                         incremental
                         and last_line is not None
                         and seen
                         and (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
-                        and after.st_size >= before.st_size
+                        and (not changed or after.st_size > before.st_size)
                     ):
                         _ledger_save(
                             path,
@@ -556,17 +640,18 @@ def transcript_tail(
                             retention_days,
                             since,
                             skipped,
+                            proof,
                         )
-                    if (
-                        pending
-                        or not seen
-                        or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
-                    ):
-                        raise ValueError("incomplete or changing transcript")
+                    if changed:
+                        raise _ChangingTranscript("background-work", "transcript changed during read")
+                    if pending or not seen:
+                        raise ValueError("incomplete transcript")
                 if tasks.execute("SELECT 1 FROM tasks WHERE launched = 1 AND completed = 0 LIMIT 1").fetchone():
                     raise _UnfinishedBackgroundLaunch("background-work", "unfinished background launch")
         result = _TranscriptTail(row for row, _ in tail)
         result.skipped = skipped
+        result.extended_models = proof.extended_models
+        result.context_model = proof.latest_model
         return result
     except (OSError, ValueError, sqlite3.Error) as exc:
         raise _UnreadableTranscript("background-work", "transcript evidence unreadable") from exc
@@ -593,6 +678,22 @@ def _completed_compaction(chain: list[dict]) -> bool:
     return True
 
 
+def _local_command_completed(caveat: dict, command: dict, result: dict) -> bool:
+    if result.get("type") != "system" or result.get("subtype") != "local_command":
+        return False
+    if any(row.get("type") != "user" or "toolUseResult" in row for row in (caveat, command)):
+        return False
+    warning = caveat.get("message", {}).get("content")
+    content = command.get("message", {}).get("content")
+    return (
+        caveat.get("isMeta") is True
+        and isinstance(warning, str)
+        and warning.startswith("<local-command-caveat>")
+        and isinstance(content, str)
+        and re.match(r"<command-name>/[^\s<>]+</command-name>", content) is not None
+    )
+
+
 def idle_gate(record: dict, rows: list[dict], settings: dict) -> None:
     try:
         quiet = time.time() - _timestamp(record.get("statusUpdatedAt"))
@@ -602,6 +703,8 @@ def idle_gate(record: dict, rows: list[dict], settings: dict) -> None:
         raise Refusal("busy", "registry is not settled idle")
     # Metadata/notifications can follow a completed turn; user/assistant/tool records cannot.
     chain = [row for row in rows if row.get("type") in ("user", "assistant", "system", "tool")]
+    while len(chain) >= 3 and _local_command_completed(*chain[-3:]):
+        del chain[-3:]
     if not chain or (chain[-1].get("subtype") != "turn_duration" and not _completed_compaction(chain)):
         raise Refusal("busy", "transcript has no final turn boundary")
     turn_end = next((row for row in reversed(chain) if row.get("subtype") == "turn_duration"), None)
@@ -625,8 +728,44 @@ def _base_model(model: str) -> str:
     return re.sub(r"-v\d+:\d+$", "", model)
 
 
-def context_gate(rows: list[dict], settings: dict) -> bool:
+def _client_model(pid: int) -> str:
+    try:
+        argv = iter(psutil.Process(pid).cmdline()[1:])
+    except (OSError, psutil.Error, SystemError):
+        return ""
+    model = ""
+    for arg in argv:
+        if arg == "--":
+            break
+        if arg == "--model":
+            model = next(argv, "")
+        elif arg.startswith("--model="):
+            model = arg.partition("=")[2]
+    return model
+
+
+def _usage_tokens(usage: object) -> int | float | None:
+    if not isinstance(usage, dict):
+        return None
+    total = 0
+    for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
+        token = usage.get(key)
+        if not _number(token) or token < 0:
+            return None
+        total += token
+    return total
+
+
+@dataclass(frozen=True)
+class _ContextResult:
+    allowed: bool
+    restart_model: str
+    remedy: str = ""
+
+
+def _context_result(rows: list[dict], settings: dict, pid: int | None = None) -> _ContextResult:
     boundary = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].get("subtype") == "compact_boundary"), None)
+    fresh = False
     if boundary is not None:
         following = rows[boundary + 1 :]
         turns = {
@@ -634,52 +773,91 @@ def context_gate(rows: list[dict], settings: dict) -> bool:
             for i, row in enumerate(following)
             if row.get("type") == "assistant"
         }
-        if (
+        fresh = (
             rows[boundary].get("compactMetadata", {}).get("trigger") == "auto"
             and len(turns) <= settings["compaction_fresh_turns"]
-        ):
-            return True
+        )
     else:
         following = rows
-    latest = next(
-        (
-            row
-            for row in reversed(following)
-            if row.get("type") == "assistant" and row.get("message", {}).get("usage") is not None
-        ),
-        {},
-    )
-    message = latest.get("message", {})
-    usage = message.get("usage")
-    tokens: list[int | float] = []
+
+    def last_request(records: list[dict]) -> dict:
+        return next(
+            (
+                row
+                for row in reversed(records)
+                if row.get("type") == "assistant" and row.get("message", {}).get("usage") is not None
+            ),
+            {},
+        )
+
+    latest = last_request(following)
     if not latest and boundary is not None:
         token = rows[boundary].get("compactMetadata", {}).get("postTokens")
-        if not _number(token) or token < 0:
-            return False
-        tokens.append(token)
+        tokens = token if _number(token) and token >= 0 else None
     else:
-        if not isinstance(usage, dict):
-            return False
-        for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
-            token = usage.get(key)
-            if not _number(token) or token < 0:
-                return False
-            tokens.append(token)
-    window = settings["context_window_tokens"]
-    model = message.get("model", "")
-    if not window:
-        base = _base_model(model) if isinstance(model, str) else ""
-        requested = latest.get("requestedModel")
-        if (
+        tokens = _usage_tokens(latest.get("message", {}).get("usage"))
+    request = latest or (last_request(rows[:boundary]) if boundary is not None else {})
+    model = request.get("message", {}).get("model", "")
+    if not request and isinstance(rows, _TranscriptTail):
+        model = rows.context_model
+    base = _base_model(model) if isinstance(model, str) else ""
+    family = base.removeprefix("claude-").partition("-")[0]
+    requested = request.get("requestedModel")
+    launched = _client_model(pid) if pid is not None else ""
+    extended_model = next(
+        (
+            choice
+            for choice in (requested, launched)
+            if base.startswith("claude-")
+            and family
+            and family != "haiku"
+            and isinstance(choice, str)
+            and re.fullmatch(r"[A-Za-z0-9._:/@-]+\[1m\]", choice)
+            and ((choice_base := _base_model(choice)) == family or choice_base.startswith(f"claude-{family}-"))
+        ),
+        "",
+    )
+    if (
+        not extended_model
+        and isinstance(model, str)
+        and model.endswith("[1m]")
+        and base in MODEL_WINDOWS
+        and family != "haiku"
+        and not (
             isinstance(requested, str)
-            and re.fullmatch(r"[A-Za-z0-9._:/@-]+(\[1m\])?", requested)
+            and re.fullmatch(r"[A-Za-z0-9._:/@-]+", requested)
             and _base_model(requested) == base
-        ):
-            model = requested
-        window = MODEL_WINDOWS.get(model, MODEL_WINDOWS.get(base)) if isinstance(model, str) else None
-        if isinstance(model, str) and model.endswith("[1m]") and base in MODEL_WINDOWS and "haiku" not in base:
-            window = 1_000_000
-    return bool(window and 100 * sum(tokens) / window <= settings["context_threshold_pct"])
+        )
+    ):
+        extended_model = base + "[1m]"
+    configured = settings["context_window_tokens"]
+    base_window = MODEL_WINDOWS.get(base)
+    if not configured and not extended_model and base_window == 200_000:
+        if isinstance(rows, _TranscriptTail):
+            proven = rows.extended_models
+        else:
+            proof = _ContextProof()
+            for row in rows:
+                if not row.get("isSidechain"):
+                    proof.observe(row)
+            proven = proof.extended_models
+        if base in proven:
+            model_id = model.removesuffix("[1m]") if isinstance(model, str) else ""
+            extended_model = (model_id if re.fullmatch(r"[A-Za-z0-9._:/@-]+", model_id) else base) + "[1m]"
+    window = configured or (1_000_000 if extended_model else base_window if latest else None)
+    allowed = fresh or bool(
+        window and tokens is not None and 100 * tokens / window <= settings["context_threshold_pct"]
+    )
+    remedy = (
+        "To use a larger context window, relaunch the session with the [1m] model suffix."
+        if not allowed and not configured and not extended_model and base_window == 200_000 and family != "haiku"
+        else ""
+    )
+    return _ContextResult(allowed, extended_model, remedy)
+
+
+def context_gate(rows: list[dict], settings: dict, pid: int | None = None) -> bool:
+    return _context_result(rows, settings, pid).allowed
 
 
 def context_pre_step(
@@ -689,7 +867,7 @@ def context_pre_step(
     record_path: Path | None,
     managed: Managed,
     check_lock: Callable[[], None] | None,
-) -> str:
+) -> Managed | str:
     """Submit once, then require new compaction evidence and a fresh idle interval."""
     if not commands.get("inject"):
         return "pre-step unavailable"
@@ -713,9 +891,9 @@ def context_pre_step(
 
     # Capability probes can take time; repeat the idle/background checks after them.
     current = fresh()
-    idle_gate(current, transcript_tail(path, _launch_floor(current)), settings)
+    idle_gate(current, record_tail(current, path=path), settings)
     descendants_gate(current["pid"], Path(current["cwd"]), current.get("name"))
-    rows = transcript_tail(path, _launch_floor(current))
+    rows = record_tail(current, path=path)
     idle_gate(_fresh(record_path, record), rows, settings)
     check_lock()
     before = boundaries(rows)
@@ -730,7 +908,11 @@ def context_pre_step(
         current = fresh(require_idle=False)
         last_pass_detail = ""
         try:
-            rows = transcript_tail(path, _launch_floor(current))
+            rows = record_tail(current, path=path, retry_changes=False)
+        except _ChangingTranscript:
+            rows = None
+            idle_since = None
+            last_pass_detail = "; transcript changed during the last read"
         except _UnreadableTranscript:
             rows = None
             idle_since = None
@@ -757,9 +939,9 @@ def context_pre_step(
                     idle_since = now
                 if now - idle_since >= settings["settle_seconds"]:
                     # No recursive pre-step: context or any other failing gate now refuses.
-                    assess(fresh(), settings, commands, prepared=managed)
+                    assessed = assess(fresh(), settings, commands, prepared=managed)
                     check_lock()
-                    return ""
+                    return assessed
         if now >= deadline:
             detail = f"{outcome}; compaction wait timed out"
             if queued and not compacted:
@@ -894,11 +1076,33 @@ def _mcp_allowlist() -> list[dict]:
     """Consume installer-verified shapes; never derive trust from live children."""
     path = config.get_xdg_config_home() / "restart-session.d" / "mcp-servers.toml"
     try:
+        return retry.run(
+            "restart_mcp_allowlist",
+            lambda attempt: _read_mcp_allowlist(path, missing_ok=attempt.number == 1),
+            transient=lambda exc: isinstance(exc, Refusal),
+            sleep=time.sleep,
+        )
+    except retry.RetryExhaustedError as exc:
+        raise exc.last from exc.last.__cause__
+
+
+def _file_stamp(status: os.stat_result) -> tuple[int, int, int, int, int]:
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns
+
+
+def _reopened_stamp(path: Path) -> tuple[int, int, int, int, int]:
+    with path.open("rb") as source:
+        return _file_stamp(os.fstat(source.fileno()))
+
+
+def _read_mcp_allowlist(path: Path, *, missing_ok: bool) -> list[dict]:
+    try:
         with path.open("rb") as source:
+            opened = _file_stamp(os.fstat(source.fileno()))
             data = tomllib.load(source)
-    except FileNotFoundError:
-        return []
     except (OSError, ValueError) as exc:
+        if missing_ok and isinstance(exc, FileNotFoundError):
+            return []
         raise Refusal("background-work", "MCP allowlist unreadable; regenerate the allowlist") from exc
     if type(data.get("version")) is int and data["version"] == 1:
         raise Refusal(
@@ -910,6 +1114,7 @@ def _mcp_allowlist() -> list[dict]:
             raise ValueError("invalid schema")
         identities = parse_identities(data["registration_identities"]) if "registration_identities" in data else None
         names = set()
+        verified = []
         for entry in data["servers"]:
             if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not entry["name"]:
                 raise ValueError("missing entry name")
@@ -951,16 +1156,19 @@ def _mcp_allowlist() -> list[dict]:
                 with identity.open("rb") as source:
                     before = os.fstat(source.fileno())
                     digest = hashlib.file_digest(source, "sha256").hexdigest()
-                    after = os.fstat(source.fileno())
-                if (
-                    before.st_size != stamp["size"]
-                    or digest != stamp["sha256"]
-                    or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
-                ):
+                if before.st_size != stamp["size"] or digest != stamp["sha256"]:
                     raise ValueError("stale identity stamp")
+                verified.append((name, identity, _file_stamp(before)))
             if Path(executable) not in paths:
                 raise ValueError("executable stamp missing")
             _validate_mcp_registration(entry, paths, identities)
+        for entry_name, identity, expected in verified:
+            name = entry_name
+            if identity.is_symlink() or _reopened_stamp(identity) != expected:
+                raise ValueError("stale identity stamp")
+        name = path.name
+        if _reopened_stamp(path) != opened:
+            raise ValueError("allowlist changed during read")
         return data["servers"]
     except (OSError, ValueError, TypeError) as exc:
         raise Refusal(
@@ -1082,7 +1290,7 @@ def descendants_gate(pid: int, cwd: Path, session: str | None = None) -> None:
                 server = False
                 if parent == pid and (commands or entries):
                     born = child.create_time()
-                    if _number(started) and _number(born) and 0 <= born - started <= 60:
+                    if _number(started) and _number(born) and born >= started:
                         argv = child.cmdline()
                         matching = [entry for entry in entries if _mcp_runtime_matches(child, argv, [entry])]
                         server = bool(matching)
@@ -1090,7 +1298,7 @@ def descendants_gate(pid: int, cwd: Path, session: str | None = None) -> None:
                             runtimes[child_id] = matching
                         if not server:
                             for command, args in commands:
-                                if _mcp_matches(argv, command, args, cwd):
+                                if (args or born - started <= 60) and _mcp_matches(argv, command, args, cwd):
                                     server = True
                                     break
                 if session and not server and parent not in allowed:
@@ -1119,7 +1327,12 @@ def descendants_gate(pid: int, cwd: Path, session: str | None = None) -> None:
                     del pending[child_id]
                     progress = True
             if not progress:
-                raise Refusal("background-work", "unclassified live descendant")
+                child = next(iter(pending.values()))
+                argv = child.cmdline()
+                program = argv[0] if argv else ""
+                if any(char.isspace() for char in program):
+                    program = child.exe()
+                raise _UnclassifiedDescendant(Path(program).name or "unknown program")
         for root, matching in runtimes.items():
             _mcp_npx_descendants(helpers.get(root, []), matching, cwd)
     # SystemError: psutil on macOS can raise it reading a descendant's argv (sysctl
@@ -1180,6 +1393,7 @@ class Managed:
     script: Path
     source: str
     metadata: dict
+    restart_model: str = field(default="", compare=False)
 
 
 def _identity(pid: int) -> ProcessIdentity:
@@ -1429,6 +1643,70 @@ def _apply_previous_hygiene(text: str) -> str:
     )
 
 
+_RE_REMOTE_CONTROL_FLAG = re.compile(r" --remote-control (?:'[^']+'|\S+)")
+
+_CURRENT_RC_SETTINGS_BLOCKS = tuple(
+    (
+        '      if [[ "$engine" == "c" ]]; then\n'
+        '        if ! python3 -c "\n'
+        "import json, os\n"
+        "path = '.claude/settings.local.json'\n"
+        "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
+        "data = {}\n"
+        "if os.path.exists(path):\n"
+        "    try:\n"
+        "        with open(path) as f:\n"
+        "            data = json.load(f)\n"
+        "        if not isinstance(data, dict):\n"
+        "            data = {}\n"
+        "    except Exception:\n"
+        "        data = {}\n"
+        "env_block = data.setdefault('env', {})\n"
+        "if not isinstance(env_block, dict):\n"
+        "    env_block = {}\n"
+        "    data['env'] = env_block\n"
+        "env_block['DISABLE_GROWTHBOOK'] = ''\n"
+        f"if {flag}:\n"
+        "    data['remoteControlAtStartup'] = True\n"
+        "with open(path, 'w') as f:\n"
+        "    json.dump(data, f, indent=2)\n"
+        '"; then\n'
+        '          _ai_emit error session "failed to prepare .claude/settings.local.json for Remote Control; refusing launch"\n'
+        '          _ai_persist_exit unknown \'{"reason":"remote-control pre-launch setup failed"}\'\n'
+        "          break\n"
+        "        fi\n"
+        "      fi"
+    )
+    for flag in ("True", "False")
+)
+
+_PREVIOUS_RC_SETTINGS_BLOCK = (
+    '      if [[ "$engine" == "c" ]]; then\n'
+    '        python3 -c "\n'
+    "import json, os\n"
+    "path = '.claude/settings.local.json'\n"
+    "data = {}\n"
+    "if os.path.exists(path):\n"
+    "    try:\n"
+    "        with open(path) as f:\n"
+    "            data = json.load(f)\n"
+    "    except Exception:\n"
+    "        data = {}\n"
+    "data.setdefault('env', {})['DISABLE_GROWTHBOOK'] = ''\n"
+    "with open(path, 'w') as f:\n"
+    "    json.dump(data, f, indent=2)\n"
+    '" 2>/dev/null || true\n'
+    "      fi"
+)
+
+
+def _without_remote_control_launch(text: str) -> str:
+    for block in _CURRENT_RC_SETTINGS_BLOCKS:
+        if block in text:
+            text = text.replace(block, _PREVIOUS_RC_SETTINGS_BLOCK, 1)
+    return _RE_REMOTE_CONTROL_FLAG.sub("", text)
+
+
 def _compatible(source: str, expected: str) -> bool:
     # Full program comparison, excluding package stamps. New restart insertions
     # are bracketed so the one supported pre-feature program can be certified too.
@@ -1467,6 +1745,8 @@ def _compatible(source: str, expected: str) -> bool:
         candidate = candidate.replace("${matched_file##*[/\\\\]}", "${matched_file##*/}")
     if "claude_mode_settings_flag=" in candidate and "claude_mode_settings_flag=" not in normalized_source:
         candidate = _without_claude_mode_settings(candidate)
+    if "remoteControlAtStartup" in candidate and "remoteControlAtStartup" not in normalized_source:
+        candidate = _without_remote_control_launch(candidate)
     if "    _ai_probe=false\n" in candidate and "_ai_probe=false" not in normalized_source:
         candidate = _without_probe_guards(candidate)
     # Reconstruct the previous resolver in our trusted template. Replacing this
@@ -1677,15 +1957,17 @@ def assess(
     rows = record_tail(record)
     idle_gate(record, rows, settings)
     descendants_gate(record["pid"], cwd, record.get("name"))
-    if not context_gate(rows, settings):
+    context = _context_result(rows, settings, record["pid"])
+    if not context.allowed:
         detail = (
             context_pre_step(record, settings, commands, record_path, managed, check_lock)
             if pre_step and settings["pre_step"]
             else "pre-step unavailable"
         )
-        if detail:
-            raise Refusal("context", detail)
-    return managed
+        if isinstance(detail, Managed):
+            return detail
+        raise Refusal("context", detail, remedy=context.remedy)
+    return replace(managed, restart_model=context.restart_model)
 
 
 def _digest(script: Path) -> str:
@@ -1705,7 +1987,7 @@ def prepare_request(record: dict, managed: Managed, settings: dict) -> dict:
             raise Refusal("restart-fenced", "explicit recovery of the pinned conversation required")
     if managed.script.read_text(encoding="utf-8") != managed.source:
         raise Refusal("supervisor-upgrade-required", "stable script changed")
-    refreshed = _engine_script_from_meta(managed.metadata)
+    refreshed = _engine_script_from_meta(managed.metadata, restart_model=managed.restart_model)
     _write_launch_script_if_changed(managed.script, refreshed)
     if managed.script.read_text(encoding="utf-8") != refreshed:
         raise Refusal("supervisor-upgrade-required", "prepared child digest differs")
@@ -2429,13 +2711,15 @@ def _report(reason: str, *, detail: str = "", local: str = "UNVERIFIED", peer: s
     }
 
 
-def _upgrade_remedy(reason: str, record: dict | None) -> dict:
+def _refusal_remedy(refusal: Refusal, record: dict | None) -> dict:
     """What a refused in-place restart tells the user to do, when the cause is the session's own age.
 
     ``supervisor-upgrade-required`` means the running session program was started by an
     older ai-cli-utils than this one can certify, so only a relaunch moves it on: once.
     """
-    if reason != "supervisor-upgrade-required":
+    if refusal.remedy:
+        return {"remedy": refusal.remedy}
+    if refusal.reason != "supervisor-upgrade-required":
         return {}
     name = (record or {}).get("name")
     command = f"ai c {name}" if isinstance(name, str) and name else "ai c <name>"
@@ -2533,18 +2817,18 @@ def _reconcile_failed_request(record: dict, check_lock: Callable[[], None]) -> b
 
 def _check(record: dict, settings: dict, commands: dict) -> dict:
     gates = {}
+    details = []
+    remedy = ""
     cwd = Path(record.get("cwd") or Path.cwd())
 
     rows: list[dict] = []
     unreadable: Refusal | None = None
     try:
-        rows = record_tail(
-            record,
-            incremental=True,
-            retention_days=_health_settings(config.load_config())["ledger_retention_days"],
-        )
+        rows = record_tail(record)
     except Refusal as exc:
         unreadable = exc
+        if isinstance(exc, _ChangingTranscript):
+            details.append(exc.detail)
 
     def transcript_rows() -> list[dict]:
         if unreadable is not None:
@@ -2563,8 +2847,12 @@ def _check(record: dict, settings: dict, commands: dict) -> dict:
             gates[name] = "PASS"
         except Refusal as exc:
             gates[name] = exc.reason
+            if isinstance(exc, _UnclassifiedDescendant):
+                details.append(exc.detail)
     try:
-        gates["context"] = "PASS" if context_gate(transcript_rows(), settings) else "context"
+        context = _context_result(transcript_rows(), settings, record.get("pid"))
+        gates["context"] = "PASS" if context.allowed else "context"
+        remedy = context.remedy
     except Refusal as exc:
         gates["context"] = exc.reason
     session, _ = _pane(record)
@@ -2593,9 +2881,11 @@ def _check(record: dict, settings: dict, commands: dict) -> dict:
     passed = all(value == "PASS" for value in gates.values())
     return _report(
         "ready" if passed else "refused",
+        detail="; ".join(details),
         gates=gates,
         triggers=trigger_verdicts(record, commands),
         skipped_rows=getattr(rows, "skipped", 0),
+        **({"remedy": remedy} if remedy else {}),
     )
 
 
@@ -2978,6 +3268,8 @@ def _act(
         managed.generation,
     ):
         raise Refusal("identity", "process ownership changed")
+    if latest.restart_model != managed.restart_model:
+        raise Refusal("identity", "session model changed during restart preparation")
     _validate_request(request, session, child=False)
     mechanism = settings["mechanism"]
     if mechanism == "exit" or not _signal_supported():
@@ -3201,7 +3493,7 @@ def restart(
                             time.monotonic() + max(0.001, settings["relaunch_timeout_seconds"]),
                         )
             except Refusal as exc:
-                report = _report(exc.reason, detail=exc.detail, **_upgrade_remedy(exc.reason, record))
+                report = _report(exc.reason, detail=exc.detail, **_refusal_remedy(exc, record))
             except (OSError, ValueError, KeyError, TypeError, psutil.Error):
                 report = _report("verification-failed", detail="replacement evidence became unavailable")
             succeeded = report["reason"] == "restarted" or (event_completion and report["reason"] == "started")
@@ -3212,6 +3504,6 @@ def restart(
             _atomic_json(request_path, request)
             return report
     except Refusal as exc:
-        return _report(exc.reason, detail=exc.detail, **_upgrade_remedy(exc.reason, record))
+        return _report(exc.reason, detail=exc.detail, **_refusal_remedy(exc, record))
     except (OSError, ValueError, TypeError) as exc:
         return _report("unavailable", detail=type(exc).__name__)

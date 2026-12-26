@@ -9,6 +9,45 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 
 ## [Unreleased]
 
+### Changed
+
+- A launch with a new session name is refused while a stopped or exited session of the same client and repo can be resumed, on this machine or a host group peer, or while the session list cannot be read. The refusal prints each resume command. `-O/--new-session-override "REASON"` starts a new session anyway and records the reason. `[sessions_reuse] busy_command` lets a busy peer's sessions stop blocking.
+
+### Added
+
+- An unchanged session snapshot is published again every 10 minutes (`heartbeat_seconds` under `[session_relaunch.publish]`), and `ai sessions list` marks a snapshot older than 25 minutes stale instead of one older than 7 days.
+- `ai cdp start --no-window` (`-W`) starts the browser with no startup window.
+- `[cdp] extra_args` appends browser flags to `ai cdp start` and expands `~/` in flag values.
+
+### Fixed
+
+- `ai c NAME -r` resumes a session recorded on this machine from any directory: it launches from the repository recorded for that full name instead of refusing with `no task prefix is registered`.
+- `ai delete-session` removes an Antigravity session: it archives the conversation and its index entries, prints the restore commands, and frees the name. It used to refuse.
+- Writing the agy quota snapshot no longer leaves empty temp files when the status line command is killed: SIGTERM waits for the write to finish, and older leftovers are removed on the next write.
+- The backup of a failed copier update is pushed only to a repository GitHub confirms as private. Otherwise it stays local, as the message says.
+- The boot relaunch unit no longer keeps a temporary directory from the installing shell in its `PATH`.
+- A session that was running when the host began shutting down is relaunched at the next boot, instead of being recorded as closed by hand (Linux).
+- A session kept down by a full exit is relaunched at boot again once it has been started again. A policy set with `ai sessions policy` is unchanged.
+
+## [0.9.1] - 2026-12-22
+
+### Added
+
+- Configurable Linux per-session cgroup v2 resource limits (`[session.cgroup]`): `memory_high`, `memory_max`, `memory_swap_max`, `tasks_max`, and `cpu_quota`.
+
+### Changed
+
+- Renamed the project to **Flok** (`flok-cli` on PyPI, `sergeiware/flok` on GitHub, `flok` primary CLI command with `ai` kept as a short-lived compatibility alias).
+- Restricted sdist packaging to an explicit allowlist of runtime source, data, and release metadata files; shipped `[copier_update] canonical_source_repo` empty by default.
+
+### Fixed
+
+- Ignored `SIGWINCH` unconditionally in the session supervisor so GNU bash 5.x `wait` never wedges at exit 156.
+
+---
+
+### Previous Unreleased Notes
+
 ### Added
 
 - `[cdp] binary_paths` lists Chrome builds in preference order; the first path that exists is used, so a host can prefer one build and keep another as the fallback. `binary_path` still pins a single binary.
@@ -33,6 +72,8 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 
 ### Fixed
 
+- `ai migrate-session` can remove a label while retaining the session's reserved name; interrupted
+  migrations can be retried through the existing recovery path.
 - A remote client attached to a session that `ai exit-session` ended on its owning host no longer
   quits with `usage: Error: remote exit unresolved` when it disconnects before that host finishes
   the cleanup. The client retries the owning host's cleanup for up to 30 seconds and then ends
@@ -1924,7 +1965,7 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
   the racy dual-GUID tracking: deleted `_evict_iterm2_guid` and
   `_get_current_iterm_session_id`, and the ITERM_SESSION_ID env-propagation from
   the launch/re-attach path. Panes display the engine-prefixed session id
-  (`c-sw-3` for Claude, `g-…` for Gemini/agy) so sessions stay visually
+  (`c-session-3` for Claude, `g-…` for Gemini/agy) so sessions stay visually
   distinguishable by engine.
 
 ### Removed
@@ -2199,12 +2240,13 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 - Stale session cleanup
 - Session reconnection (`ai reconnect`)
 
-[Unreleased]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.9.0...HEAD
-[0.9.0]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.8.0...v0.9.0
-[0.8.0]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.7.0...v0.8.0
-[0.4.1]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.4.0...v0.4.1
-[0.4.0]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.1.1...v0.2.0
-[0.1.1]: https://github.com/sergeiwallace/ai-cli-utils/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/sergeiwallace/ai-cli-utils/releases/tag/v0.1.0
+[Unreleased]: https://github.com/sergeiware/flok/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/sergeiware/flok/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/sergeiware/flok/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/sergeiware/flok/compare/v0.7.0...v0.8.0
+[0.4.1]: https://github.com/sergeiware/flok/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/sergeiware/flok/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/sergeiware/flok/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/sergeiware/flok/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/sergeiware/flok/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/sergeiware/flok/releases/tag/v0.1.0

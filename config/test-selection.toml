@@ -190,6 +190,50 @@ tests = [
 reason = "the root conftest's import-time bootstrap removes credential-named variables from the test process before any test runs; it changes no test body, and these tests start a session with planted credentials and Git environment config and check what survives and that git still runs (D-20)"
 
 [[conftest_guards]]
+name = "no-sessions-to-reuse"
+units = ["_no_sessions_to_reuse"]
+tests = [
+    "tests/test_session_reuse_gate.py",
+    "tests/test_agy_session.py",
+    "tests/test_launch_reporter.py",
+    "tests/test_launch_retry_policy.py",
+    "tests/test_migrate_to_name.py",
+    "tests/test_remote_migration_collision.py",
+    "tests/test_session_migrate_on_launch.py",
+    "tests/test_session_registry.py",
+]
+reason = "the root conftest gives a launch under test an empty list of resumable sessions; it changes no test body that does not launch, and these tests drive the reuse refusal and the launch paths that run it"
+
+[[conftest_guards]]
+name = "launch-as-a-person"
+units = ["_a_person_launches"]
+tests = [
+    "tests/test_session_slug_gate.py",
+    "tests/test_remote.py",
+    "tests/test_remote_name_prompt.py",
+    "tests/test_session_reuse_gate.py",
+    "tests/test_firstmate.py",
+    "tests/test_agy_session.py",
+    "tests/test_launch_reporter.py",
+    "tests/test_launch_retry_policy.py",
+    "tests/test_migrate_to_name.py",
+    "tests/test_session_migrate_on_launch.py",
+    "tests/test_session_registry.py",
+]
+reason = "the root conftest lets a launch under test count as typed by a person, since a test run has no terminal; it changes no test body that does not launch or rename a session, and these tests drive the slug refusal with the real check put back and the launch and rename paths that run it"
+
+[[conftest_guards]]
+name = "no-live-event-bus"
+units = ["_no_real_nats_connections", "_UNREACHABLE_NATS_SERVER"]
+tests = [
+    "tests/test_event_bus.py",
+    "tests/test_event_bus_callers.py",
+    "tests/test_messaging.py",
+    "tests/test_session_registry.py",
+]
+reason = "the root conftest refuses a connection to a real event bus and names an unreachable server for child processes; it changes no test body that does not open the bus, and these tests drive the refusal, the server override and the callers that publish"
+
+[[conftest_guards]]
 name = "canonical-registry-guard"
 units = ["_guard_real_canonical_worktree_registry"]
 tests = ["tests/test_canonical_registry_isolation.py"]
@@ -198,7 +242,6 @@ reason = "the root conftest fails a test whose canonical-worktree registry could
 [[conftest_guards]]
 name = "launch-handoff-environment-isolation"
 units = [
-    "_isolate_launch_reexec_marker",
     "_isolate_launch_handoff_environment",
     "_launch_handoff_environment",
 ]
@@ -206,8 +249,9 @@ tests = [
     "tests/test_launch_environment_isolation.py",
     "tests/test_launch_reexec_isolation.py",
     "tests/test_launch_reporter.py",
+    "tests/test_codex_environment_boundary.py",
 ]
-reason = "the root conftest records each variable a launch rewrites in its own environment before its hand-off, so teardown restores it; a test body sees the environment it saw before, and these tests run each rewriting launch path and then a reader in one serial inner session (D-17)"
+reason = "the root conftest restores launch handoff variables after each test and clears inherited Codex identity at test entry; these tests exercise launch paths, independent test isolation and local overrides. Because clearing identity affects every test, validate changes with a full suite as well as this focused selection (D-17)"
 
 [[conftest_guards]]
 name = "killed-run-state-roots"
@@ -391,9 +435,14 @@ effect = "readers"
 reason = "the installed versions come from uv.lock, whose own diff carries the effect, and CI syncs with --locked"
 
 [[pyproject_tables]]
-tables = ["build-system", "project.scripts", "tool.hatch", "tool.pytest.ini_options"]
+tables = ["build-system", "tool.hatch", "tool.pytest.ini_options"]
 effect = "global"
-reason = "the package build, its console scripts and pytest's own options apply to every test"
+reason = "the package build and pytest's own options apply to every test"
+
+[[pyproject_tables]]
+tables = ["project.scripts", "tool.hatch.build.targets.sdist"]
+effect = "readers"
+reason = "console script entry points and sdist allowlists do not alter editable test execution; checked by pyproject readers, CLI/packaging tests, and main push backstop"
 
 [[pyproject_tables]]
 tables = ["tool.pytest.ini_options.markers"]

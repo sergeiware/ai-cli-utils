@@ -1,6 +1,6 @@
 [project]
-name = "ai-cli-utils"
-version = "0.9.0"
+name = "flok-cli"
+version = "0.9.1"
 description = "Unified AI session manager and automation toolkit for Claude Code, Codex, Antigravity (agy), and pi"
 readme = "README.md"
 license = "MIT AND Apache-2.0"
@@ -67,13 +67,14 @@ dependencies = [
 constraint-dependencies = ["tornado>=6.5.7"]
 
 [project.urls]
-Homepage = "https://github.com/sergeiwallace/ai-cli-utils" # public-hygiene: allow
-Repository = "https://github.com/sergeiwallace/ai-cli-utils" # public-hygiene: allow
-Changelog = "https://github.com/sergeiwallace/ai-cli-utils/blob/main/CHANGELOG.md" # public-hygiene: allow
-Issues = "https://github.com/sergeiwallace/ai-cli-utils/issues" # public-hygiene: allow
+Homepage = "https://github.com/sergeiware/flok"
+Repository = "https://github.com/sergeiware/flok"
+Changelog = "https://github.com/sergeiware/flok/blob/main/CHANGELOG.md"
+Issues = "https://github.com/sergeiware/flok/issues"
 
 [project.scripts]
-ai = "ai_cli.main:cli"
+flok = "ai_cli._entry:main"
+ai = "ai_cli._entry:main"
 
 [tool.ai-cli]
 task_prefix = "AI-CLI"
@@ -91,7 +92,16 @@ artifacts = ["src/ai_cli/data/**"]
 "config/copier-update.toml" = "ai_cli/data/copier-update.toml"
 
 [tool.hatch.build.targets.sdist]
-exclude = [".direnv", ".venv", ".worktrees"]
+only-include = [
+    "src/ai_cli",
+    "config/copier-update.toml",
+    "pyproject.toml",
+    "README.md",
+    "LICENSE",
+    "LICENSE-Apache-2.0",
+    "NOTICE.upstream",
+    "CHANGELOG.md",
+]
 
 [project.optional-dependencies]
 dev = [

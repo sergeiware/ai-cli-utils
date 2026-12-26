@@ -3,7 +3,7 @@
 import contextlib
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -14,13 +14,14 @@ from .. import direnv_setup as _direnv_setup
 from .. import iterm2 as _iterm2
 from .. import iterm2_restore as _iterm2_restore
 from .. import launch_permissions as _launch_permissions
+from .. import output as _out
 from .. import pi_session as _pi_session
 from .. import session_model as _session_model
 from .. import session_naming as _session_naming
 from .. import session_script as _session_script
 from .. import tmux_ownership as _tmux_ownership
 from .. import transcript_restore as _transcript_restore
-from ..output import Tag
+from ..output import Tag, Untagged
 from . import claude_resume as _claude_resume
 
 
@@ -92,13 +93,16 @@ def _bare_engine_command(
         live_pids = _pi_adopt.find_live_pi_pids(target_root, session_name=ai_name)
         if live_pids:
             raise _claude_resume._LivePiSessionError(ai_name, live_pids, target_root)
-        # Pi scopes its saved sessions to the current worktree, and --continue starts a
-        # fresh session when the worktree holds none, so every launch continues.
         # Pi's own default provider (google) is silently unready on
         # a fresh/typical setup, so an explicit --provider is required on every
         # launch -- omitting it makes pi fail (near-)silently on every attempt.
         pi_flags = _pi_session.launch_flags(pi_provider, pi_model, extra_args=extra_args)
-        return ["pi", "--continue", *pi_flags, "--name", ai_name, *extra_args]
+        resume_flags = (
+            []
+            if _pi_session.selects_session(extra_args)
+            else ["--session-id", _pi_session.session_id_for(ai_name, target_root)]
+        )
+        return ["pi", *resume_flags, *pi_flags, "--name", ai_name, *extra_args]
 
     if engine == "cx":
         # Codex has no launch-time name option: resume the thread this session's name
@@ -108,6 +112,8 @@ def _bare_engine_command(
         perm_flags = _launch_permissions.codex_permission_flags(sandbox=effective_sandbox, extra_args=extra_args)
         if effective_sandbox and perm_flags:
             perm_flags.extend(_launch_permissions.codex_workspace_config(target_root, ai_name))
+        thread = _codex_session.find_thread(ai_name)
+        saved_flags = _codex_session.resume_model_flags(thread, extra_args) if thread else []
         policy = _session_model.load_policy()
         model_flags = (
             _session_model.codex_launch_flags(
@@ -115,15 +121,16 @@ def _bare_engine_command(
                 is_firstmate=_session_model.is_firstmate_session(
                     ai_name, chief_session_name=_session_model.read_firstmate_session_name()
                 ),
-                existing_args=extra_args,
+                existing_args=[*saved_flags, *extra_args],
             )
             if policy is not None
             else []
         )
-        thread = _codex_session.find_thread(ai_name)
+        model_flags = [*saved_flags, *model_flags]
         if thread:
             return ["codex", *perm_flags, "resume", *own, *model_flags, thread, *extra_args]
         if resume:
+            _codex_session.warn_unrestored_model(extra_args)
             return ["codex", *perm_flags, "resume", *own, *model_flags, "--last", *extra_args]
         return ["codex", *perm_flags, *own, *model_flags, *extra_args]
 
@@ -169,7 +176,7 @@ def _engine_display_name(engine: str) -> str:
 _WINDOWS_NO_TMUX = "no tmux runs here (on Windows: install psmux, or a tmux under WSL/MSYS2/Cygwin)"
 
 
-def _engine_script_from_meta(meta: dict, *, expected_session: str | None = None) -> str:
+def _engine_script_from_meta(meta: dict, *, expected_session: str | None = None, restart_model: str = "") -> str:
     """Regenerate a session's launch script from its persisted metadata.
 
     ``session-meta-<tmux_session>.json`` (written by the wrapper at start) carries
@@ -201,6 +208,7 @@ def _engine_script_from_meta(meta: dict, *, expected_session: str | None = None)
         agy_args=meta.get("agy_args"),
         agy_confined=bool(meta.get("agy_confined", False)),
         claude_args=meta.get("claude_args"),
+        restart_model=restart_model,
         codex_args=meta.get("codex_args"),
         pi_provider=meta.get("pi_provider", "openai-codex"),
         pi_model=meta.get("pi_model") or None,
@@ -342,3 +350,29 @@ def build_tmux_env_flags(env: "Mapping[str, str]", *, launch_reason: str = "") -
             flags += ["-e", f"{var}={value}"]
     flags += ["-e", f"{_LAUNCH_REASON_VAR}={launch_reason}"]
     return flags
+
+
+def _print_agy_tmux_launch(
+    record: Path,
+    cwd: Path,
+    target: str,
+    title: str,
+    command: str,
+    *,
+    sandbox: bool = False,
+    confined: bool = False,
+    extra_args: Sequence[str] = (),
+) -> None:
+    argv = _agy_session.launch_command(
+        command,
+        record,
+        cwd,
+        target,
+        title,
+        fresh=False,
+        route="paired-host-tmux" if target.startswith("g-r-") else "local-tmux",
+        sandbox=sandbox,
+        confined=confined,
+        extra_args=extra_args,
+    )
+    _out.raw(Untagged.SHELL_COMMAND, _agy_session.tmux_launch_line(target, cwd, argv))

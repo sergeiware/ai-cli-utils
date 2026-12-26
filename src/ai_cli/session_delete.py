@@ -419,6 +419,12 @@ def _restore_command(archived: Path, original: Path) -> str:
     return f"cp -a {shlex.quote(str(archived))} {shlex.quote(str(original))}"
 
 
+def _index_restore_command(archived: Path) -> str:
+    if sys.platform == "win32":
+        return f"& '{sys.executable}' -m ai_cli.agy_records '{archived}'"
+    return f"{shlex.quote(sys.executable)} -m ai_cli.agy_records {shlex.quote(str(archived))}"
+
+
 def _session_worktree(s: _Session) -> Path:
     if s.name_row is not None and reg.worktree_path(s.name_row, s.projects_root) is not None:
         return reg.worktree_path(s.name_row, s.projects_root)  # type: ignore[return-value]
@@ -434,18 +440,24 @@ def _transcript(s: _Session, dry_run: bool) -> Step:
     client = s.name_row.get("client") if s.name_row is not None else None
     clients = [str(client)] if client else list(s.adapters)
     found: list[tuple[str, Path]] = []
+    indexes: list[tuple[str, object, dict]] = []
     for name in clients:
         try:
             adapter = s.adapters.get(name) or session_clients.adapter(name)
             paths = adapter.transcript_paths(worktree, s.name)  # type: ignore[attr-defined]
+            index = adapter.index_entries(worktree)  # type: ignore[attr-defined]
         except (KeyError, OSError, ValueError) as exc:
             raise DeleteRefused(
                 "transcript", f"the {name} store cannot say what holds {s.name}'s transcript: {exc}"
             ) from exc
         found.extend((name, path) for path in paths)
-    if not found:
+        if index is not None:
+            indexes.append((name, adapter, index))
+    if not found and not indexes:
         return Step("transcript", "skipped", f"no {' or '.join(clients)} store holds a transcript of {worktree}")
-    listed = ", ".join(str(path) for _, path in found)
+    listed = ", ".join(
+        [str(path) for _, path in found] + [f"{name} index entries of {', '.join(i['ids'])}" for name, _, i in indexes]
+    )
     if dry_run:
         return Step("transcript", "would", f"would archive and remove {listed}")
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -468,6 +480,14 @@ def _transcript(s: _Session, dry_run: bool) -> Step:
                     f"the archive copy of {entry['original']} does not read back the same, so nothing was "
                     f"removed; the partial archive is {archive}",
                 )
+        saved: list[Path] = []
+        for name, _, index in indexes:
+            file = archive / name / "index.json"
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps(index), encoding="utf-8")
+            if json.loads(file.read_text(encoding="utf-8")) != index:
+                raise DeleteRefused("transcript", f"{file} does not read back the same, so nothing was removed")
+            saved.append(file)
         (archive / MANIFEST_FILENAME).write_text(
             json.dumps({"name": s.name, "worktree": str(worktree), "artifacts": entries}, indent=2, sort_keys=True)
             + "\n",
@@ -478,6 +498,12 @@ def _transcript(s: _Session, dry_run: bool) -> Step:
     if s.report is not None:
         s.report.archive = str(archive)
         s.report.restore = [_restore_command(Path(e["archived"]), Path(e["original"])) for e in entries]
+        s.report.restore += [_index_restore_command(file) for file in saved]
+    for name, adapter, index in indexes:
+        try:
+            adapter.remove_index_entries(worktree, index)  # type: ignore[attr-defined]
+        except (OSError, ValueError) as exc:
+            raise DeleteRefused("transcript", f"the {name} entries were archived but not removed: {exc}") from exc
     for entry in entries:
         original = Path(entry["original"])
         try:

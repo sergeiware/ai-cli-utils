@@ -157,10 +157,13 @@ def repository_url() -> str | None:
     """The installed distribution's ``Repository`` project URL without a trailing slash, if it has one."""
     from importlib import metadata
 
-    try:
-        entries = metadata.metadata("ai-cli-utils").get_all("Project-URL") or []
-    except metadata.PackageNotFoundError:
-        entries = []
+    entries: list[str] = []
+    for dist_name in ("flok-cli", "ai-cli-utils"):
+        try:
+            entries = metadata.metadata(dist_name).get_all("Project-URL") or []
+            break
+        except metadata.PackageNotFoundError:
+            continue
     for entry in entries:
         label, _, url = entry.partition(",")
         if label.strip().casefold() == "repository" and url.strip():

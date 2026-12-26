@@ -569,6 +569,8 @@ def _rendered_template_path(path: str, subdirectory: str) -> str | None:
 def _load_mirror_excludes(projects_dir: Path) -> dict[str, tuple[str, ...]]:
     """Map the canonical source repository to the paths Copier would render back to it."""
     source_repo = get_canonical_source_repo()
+    if not source_repo:
+        return {}
     config_path = projects_dir / source_repo / "config" / "canonical-readme-sync.toml"
     try:
         with config_path.open("rb") as file:
@@ -595,7 +597,10 @@ def _load_archived_repos(projects_dir: Path, *, include_retired_stores: bool = F
     so an update could neither be pushed nor reported. A missing manifest skips nothing quietly,
     as a projects directory need not hold the canonical source repository.
     """
-    path = projects_dir / get_canonical_source_repo() / "config" / "bd_fleet_prefixes.yaml"
+    source_repo = get_canonical_source_repo()
+    if not source_repo:
+        return frozenset()
+    path = projects_dir / source_repo / "config" / "bd_fleet_prefixes.yaml"
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -2052,6 +2057,30 @@ def run_copier_update(
     return _run_direct(projects, copier_bin, mirror_excludes)
 
 
+def _local_nonbare_origin(project: Path) -> Path | None:
+    """Return the target checkout if ``project``'s origin is a local non-bare working tree."""
+    probe = subprocess.run(
+        ["git", "-C", str(project), "remote", "get-url", "origin"],
+        capture_output=True,
+        text=True,
+        env=_git_env(),
+        check=False,
+    )
+    if probe.returncode != 0:
+        return None
+    raw = probe.stdout.strip()
+    if not raw or not raw.startswith(("/", "file://")):
+        return None
+    candidate = Path(raw.removeprefix("file://"))
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+    if resolved.is_dir() and (resolved / ".git").exists():
+        return resolved
+    return None
+
+
 def _run_isolated(
     projects: list[Path],
     copier_bin: str,
@@ -2073,6 +2102,13 @@ def _run_isolated(
         for project in projects:
             if _github_repo_is_archived(project):
                 _out.emit(Tag.COPIER, "update", f"  {project.name}... skipped: archived")
+                skipped += 1
+            elif (local_origin := _local_nonbare_origin(project)) is not None:
+                _out.emit(
+                    Tag.COPIER,
+                    "update",
+                    f"  {project.name}... skipped: local non-bare clone of {local_origin.name}",
+                )
                 skipped += 1
             else:
                 active_projects.append(project)

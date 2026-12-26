@@ -3,11 +3,11 @@
 <!--
   CLAUDE-full.md — standalone Claude Code session config for external contributors.
 
-  If you are NOT using the ai-core platform (~/projects/CLAUDE.md), use this file:
+  If you are NOT using a shared workspace config (~/projects/CLAUDE.md), use this file:
     1. Delete or rename CLAUDE.md
     2. Rename this file to CLAUDE.md
 
-  If you ARE on the ai-core platform, use CLAUDE.md (the lean version) instead —
+  If you ARE using a shared workspace config, use CLAUDE.md (the lean version) instead —
   ~/projects/CLAUDE.md provides all the shared rules below.
 -->
 
@@ -38,8 +38,8 @@
 
 After every push to `main`, verify both badges are healthy before presenting a summary to the user:
 
-1. **CI badge** — run `gh run list --repo sergeiwallace/ai-cli-utils --limit 1` and confirm the latest run is `success`. If still `in_progress`, wait and re-check.
-2. **Codecov badge** — run `gh run view <run-id> --log | grep "queued for processing"` to confirm upload succeeded. Codecov typically takes 1-3 minutes to reflect; wait if needed, then check `https://codecov.io/gh/sergeiwallace/ai-cli-utils` via `gh api` or curl.
+1. **CI badge** — run `gh run list --repo sergeiware/flok --limit 1` and confirm the latest run is `success`. If still `in_progress`, wait and re-check.
+2. **Codecov badge** — run `gh run view <run-id> --log | grep "queued for processing"` to confirm upload succeeded. Codecov typically takes 1-3 minutes to reflect; wait if needed, then check `https://codecov.io/gh/sergeiware/flok` via `gh api` or curl.
 
 If CI is failing or Codecov is not 100%, fix before closing out the session. If there is a legitimate reason coverage is below 100% (e.g. an optional dependency path that can't be tested), flag it explicitly in the summary message for discussion — do not silently accept degraded coverage.
 

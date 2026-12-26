@@ -24,6 +24,8 @@ anything about which two.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from ai_cli import tmux_binary, tmux_setup
@@ -88,9 +90,9 @@ def test_probe_output_returns_none_for_a_nonzero_exit() -> None:
     assert tmux_setup._probe_output(["false"], 10) is None
 
 
-def test_probe_output_returns_none_for_a_missing_binary() -> None:
-    """A real OSError, not a mocked one."""
-    assert tmux_setup._probe_output(["ai-cli-no-such-binary-xyzzy"], 10) is None
+def test_probe_output_returns_none_for_a_missing_binary(tmp_path: Path) -> None:
+    """A real OSError, not a mocked one, from a path no host PATH entry can supply."""
+    assert tmux_setup._probe_output([str(tmp_path / "no-such-binary")], 10) is None
 
 
 def test_probe_output_returns_none_for_empty_output() -> None:
