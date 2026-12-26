@@ -2057,6 +2057,30 @@ def run_copier_update(
     return _run_direct(projects, copier_bin, mirror_excludes)
 
 
+def _local_nonbare_origin(project: Path) -> Path | None:
+    """Return the target checkout if ``project``'s origin is a local non-bare working tree."""
+    probe = subprocess.run(
+        ["git", "-C", str(project), "remote", "get-url", "origin"],
+        capture_output=True,
+        text=True,
+        env=_git_env(),
+        check=False,
+    )
+    if probe.returncode != 0:
+        return None
+    raw = probe.stdout.strip()
+    if not raw or not raw.startswith(("/", "file://")):
+        return None
+    candidate = Path(raw.removeprefix("file://"))
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+    if resolved.is_dir() and (resolved / ".git").exists():
+        return resolved
+    return None
+
+
 def _run_isolated(
     projects: list[Path],
     copier_bin: str,
@@ -2078,6 +2102,13 @@ def _run_isolated(
         for project in projects:
             if _github_repo_is_archived(project):
                 _out.emit(Tag.COPIER, "update", f"  {project.name}... skipped: archived")
+                skipped += 1
+            elif (local_origin := _local_nonbare_origin(project)) is not None:
+                _out.emit(
+                    Tag.COPIER,
+                    "update",
+                    f"  {project.name}... skipped: local non-bare clone of {local_origin.name}",
+                )
                 skipped += 1
             else:
                 active_projects.append(project)

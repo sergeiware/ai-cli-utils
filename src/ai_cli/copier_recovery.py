@@ -268,6 +268,7 @@ def _create_with_bd_new(
     assignee: str | None = None,
     parent: str | None = None,
     issue_type: str = "bug",
+    not_a_duplicate: str | None = None,
 ) -> str:
     # The supported creator is user-installed; pathlib keeps its location portable.
     command = [str(Path.home() / ".claude" / "bin" / "bd-new"), "--repo", str(repo)]
@@ -278,6 +279,8 @@ def _create_with_bd_new(
         command += ["--assignee", assignee]
     if parent:
         command += ["--parent", parent]
+    if not_a_duplicate:
+        command += ["--not-a-duplicate", not_a_duplicate]
     env = {k: v for k, v in os.environ.items() if k not in ("BEADS_DIR", "BEADS_DB")}
     created = subprocess.run(command, cwd=repo, capture_output=True, text=True, env=env, timeout=120, check=False)
     if created.returncode != 0:
@@ -370,7 +373,12 @@ def _file_under_epic(
                 encoding="utf-8",
             )
             epic = _create_with_bd_new(
-                store, None, f"{epic_marker} Template update failures", epic_body, issue_type="epic"
+                store,
+                None,
+                f"{epic_marker} Template update failures",
+                epic_body,
+                issue_type="epic",
+                not_a_duplicate=f"distinct template commit {short}",
             )
         child_marker = f"[copier-update:{root.name}]"
         child = _open_issue_id(store, child_marker)
@@ -383,7 +391,15 @@ def _file_under_epic(
             if commented.returncode != 0:
                 raise RuntimeError(_tracker_failure("could not comment on the existing recovery issue", commented))
             return child
-        return _create_with_bd_new(store, None, title, body_path, assignee=_routed_owner(root.name), parent=epic)
+        return _create_with_bd_new(
+            store,
+            None,
+            title,
+            body_path,
+            assignee=_routed_owner(root.name),
+            parent=epic,
+            not_a_duplicate=f"distinct copier-update failure for {root.name} at {short}",
+        )
 
 
 def _tracker_failure(summary: str, proc: subprocess.CompletedProcess) -> str:
