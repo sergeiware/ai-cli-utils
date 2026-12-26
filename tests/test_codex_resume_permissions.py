@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from itertools import pairwise
@@ -107,6 +108,13 @@ def test_given_publisher_attach_when_launching_a_fresh_thread_then_no_resume_and
     assert "resume" not in command and UNLOCKED not in command
 
 
+@pytest.fixture
+def socket_dir():
+    """A private directory short enough for a Unix socket path, whatever TMPDIR is."""
+    with tempfile.TemporaryDirectory(prefix="cx-", dir="/tmp") as path:
+        yield Path(path)
+
+
 @pytest.mark.skipif(shutil.which("codex") is None, reason="requires the Codex CLI")
 @pytest.mark.parametrize(
     ("sandbox", "extra", "expected"),
@@ -118,7 +126,7 @@ def test_given_publisher_attach_when_launching_a_fresh_thread_then_no_resume_and
     ids=["unrestricted", "sandboxed-with-scoped-root", "explicit-read-only"],
 )
 def test_given_fresh_remote_thread_when_launched_then_first_turn_uses_selected_policy(
-    launched, tmp_path, monkeypatch, sandbox, extra, expected
+    launched, tmp_path, socket_dir, monkeypatch, sandbox, extra, expected
 ):
     """Exercise the real TUI-to-server boundary, not just the assembled argument list."""
     shared_root = tmp_path / "shared-state"
@@ -147,9 +155,7 @@ def test_given_fresh_remote_thread_when_launched_then_first_turn_uses_selected_p
         encoding="utf-8",
     )
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "CODEX_HOME": str(home), "TERM": "xterm"}
-    sock_dir = tmp_path / "gw"
-    sock_dir.mkdir(mode=0o700)
-    socket = sock_dir / "server.sock"
+    socket = socket_dir / "server.sock"
     command[command.index("hooks=1")] = 'web_search="disabled"'
     command[command.index(REMOTE[1])] = f"unix://{socket}"
     trampoline = (
@@ -250,10 +256,10 @@ def test_given_fresh_remote_thread_when_launched_then_first_turn_uses_selected_p
     ],
 )
 def test_given_resumed_thread_when_launched_then_turn_uses_selected_policy(
-    launched, tmp_path, attached, sandbox, extra, expected
+    launched, tmp_path, socket_dir, attached, sandbox, extra, expected
 ):
     """A previously unrestricted thread must obey a later launch's selected policy."""
-    home, workspace, socket = tmp_path / "home", tmp_path / "workspace", tmp_path / "server.sock"
+    home, workspace, socket = tmp_path / "home", tmp_path / "workspace", socket_dir / "server.sock"
     home.mkdir()
     workspace.mkdir()
     (home / "config.toml").write_text(
@@ -352,9 +358,7 @@ def test_given_resumed_thread_when_launched_then_turn_uses_selected_policy(
         )
         command[command.index("hooks=1")] = 'web_search="disabled"'
         if attached:
-            gw_dir = tmp_path / "gw"
-            gw_dir.mkdir(mode=0o700, exist_ok=True)
-            gw_socket = gw_dir / "gateway.sock"
+            gw_socket = socket_dir / "gateway.sock"
             command[command.index(REMOTE[1])] = f"unix://{gw_socket}"
             trampoline = (
                 "import json, os, subprocess, sys, time; "

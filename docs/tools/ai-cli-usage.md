@@ -1292,6 +1292,11 @@ line lists the skipped paths and the reason. Other projects still receive the te
 the command cannot read the mapping, `ai copier-update` prints one warning and continues without
 mirror exclusions.
 
+When an update goes through a pull request, a `[copier_update.pr_tasks]` entry for the
+repository (`"owner/repo" = "TASK-ID"`) adds a `Beads: TASK-ID` line to the body. Opening a new
+update pull request closes the older open `copier-update/*` pull requests the job opened in
+that repository.
+
 Isolated updates normally push to `main`. If the fleet project registry lists `main` in
 `gated_branches`, the command goes straight to the pull request route. It does the same when
 the repository's own `.mergify.yml` on `main` defines a merge queue (`merge_queue` or

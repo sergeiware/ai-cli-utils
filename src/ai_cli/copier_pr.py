@@ -17,6 +17,8 @@ from .git_repair import _GIT_TARGETING_VARS, _git_env
 
 _OUTPUT_TAIL_LINES = 20
 _STEP_TIMEOUT = 120
+_UPDATE_BRANCH_PREFIX = "copier-update/"
+_UPDATE_PR_TITLE = "chore: copier update from project-template"
 
 
 class EnvironmentSyncError(RuntimeError):
@@ -163,10 +165,71 @@ def _github_repo_is_archived(project_dir: Path) -> bool:
     return result.returncode == 0 and result.stdout.strip() == "true"
 
 
+def _update_pr_summary(project_name: str, short: str) -> str:
+    return f"Update {project_name} from project-template at `{short}`."
+
+
+def _close_superseded_prs(
+    run: Callable[..., subprocess.CompletedProcess], project_name: str, number: int, *, created: bool
+) -> None:
+    """Close older job PRs, recognizing the original title and summary on legacy PRs."""
+    listed = run(
+        [
+            "gh",
+            "pr",
+            "list",
+            "--state",
+            "open",
+            "--base",
+            "main",
+            "--author",
+            "@me",
+            "--limit",
+            "1000",
+            "--json",
+            "number,headRefName,isCrossRepository,title,body",
+        ],
+        "Older update PR lookup",
+    )
+    try:
+        rows = json.loads(listed.stdout)
+        if not isinstance(rows, list):
+            raise ValueError("expected a PR list")
+    except ValueError as exc:
+        raise RuntimeError("Older update PR lookup returned invalid data") from exc
+    job_prs = []
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or row.get("isCrossRepository") is not False
+            or row.get("title") != _UPDATE_PR_TITLE
+        ):
+            continue
+        pr_number = row.get("number")
+        head = row.get("headRefName")
+        body = row.get("body")
+        if type(pr_number) is not int or pr_number <= 0 or not isinstance(head, str) or not isinstance(body, str):
+            continue
+        short = head.removeprefix(_UPDATE_BRANCH_PREFIX)
+        if (
+            head != short
+            and re.fullmatch(r"[0-9a-f]+", short)
+            and body.splitlines()[:1] == [_update_pr_summary(project_name, short)]
+        ):
+            job_prs.append(pr_number)
+    if created or number in job_prs:
+        for older in job_prs:
+            if older < number:
+                run(["gh", "pr", "close", str(older)], f"Close superseded update PR #{older}")
+
+
 def _open_update_pr(wt_dir: Path, project_name: str, source: str) -> PendingUpdatePR:
-    """Reuse an open PR or publish a versioned branch and open a PR for it."""
+    """Reuse an open PR or publish a versioned branch and open a PR for it.
+
+    The open replacement is the retry record for interrupted closes.
+    """
     _, short = _template_tip(source)
-    branch = f"copier-update/{short}"
+    branch = f"{_UPDATE_BRANCH_PREFIX}{short}"
     ref = f"refs/heads/{branch}"
     env = {**_git_env(), "GH_PROMPT_DISABLED": "1", "GIT_TERMINAL_PROMPT": "0"}
 
@@ -224,8 +287,10 @@ def _open_update_pr(wt_dir: Path, project_name: str, source: str) -> PendingUpda
         raise RuntimeError("PR lookup returned invalid data") from exc
     if existing is not None:
         _record_published_tip(run, git, ref)
+        _close_superseded_prs(run, project_name, existing.number, created=False)
         return existing
 
+    task = _config.get_copier_update_pr_task("/".join(env["GH_REPO"].split("/")[-2:]))
     remote = run(
         [*git, "ls-remote", "--exit-code", "--refs", "origin", ref],
         "PR branch lookup",
@@ -251,9 +316,9 @@ def _open_update_pr(wt_dir: Path, project_name: str, source: str) -> PendingUpda
             "--head",
             branch,
             "--title",
-            "chore: copier update from project-template",
+            _UPDATE_PR_TITLE,
             "--body",
-            f"Update {project_name} from project-template at `{short}`.",
+            _update_pr_summary(project_name, short) + (f"\n\nBeads: {task}" if task else ""),
         ],
         "PR creation",
     )
@@ -261,7 +326,9 @@ def _open_update_pr(wt_dir: Path, project_name: str, source: str) -> PendingUpda
     match = re.fullmatch(r"https?://[^\s]+/pull/([1-9][0-9]*)/?", url)
     if match is None:
         raise RuntimeError("PR creation did not return a pull request URL")
-    return PendingUpdatePR(int(match[1]), url)
+    pending = PendingUpdatePR(int(match[1]), url)
+    _close_superseded_prs(run, project_name, pending.number, created=True)
+    return pending
 
 
 def _patch_id(run: Callable[..., subprocess.CompletedProcess], git: list[str], rev: str) -> str:
