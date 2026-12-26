@@ -59,6 +59,7 @@ from . import claude_resume as _claude_resume
 from . import engine_command as _engine_command
 from . import identity as _session_identity
 from . import migration as _launch_migration
+from . import recorded_repo as _recorded_repo
 from . import remote as _remote_launch
 from . import reuse_gate as _reuse_gate
 from . import slug_gate as _slug_gate
@@ -241,18 +242,6 @@ def _relaunch_argv(name: str, session_name: str) -> list[str]:
     return [*argv, session_name]
 
 
-def _holds_canonical_record(session_name: str) -> bool:
-    """Whether this machine's session registry holds a non-probe record for ``session_name``."""
-    try:
-        sessions = _session_registry.load_registry()["sessions"]
-    except Exception:
-        return False
-    return any(
-        record.get("kind") == "local" and record.get("name") == session_name and not record.get("probe")
-        for record in sessions
-    )
-
-
 def _track_launch(
     reporter: LaunchReporter, *, kind: str, name: str, session_name: str, remote: dict | None = None
 ) -> str | None:
@@ -374,37 +363,6 @@ def _split_attach(session_name: str, reporter: LaunchReporter) -> None:
 
 
 @_launch_lock.released_on_return
-def _enter_recorded_repo(name: str, reporter: LaunchReporter) -> None:
-    """Stand in the repository this host records for the session being resumed by its full name.
-
-    ``-r NAME`` otherwise reads the task prefix from the current directory, so a resume
-    started from a timer or another folder refused although the session is recorded.
-    No record, or records in two repositories, leaves the current directory in place.
-    """
-    from ..canonical_worktrees import (
-        CanonicalWorktreeRegistryError,
-        _load_registry,
-        get_canonical_worktree_registry_path,
-    )
-
-    try:
-        entries = _load_registry(get_canonical_worktree_registry_path())["worktrees"]
-    except (OSError, CanonicalWorktreeRegistryError) as exc:
-        reporter.detail("resume", f"canonical registry unreadable, staying in {Path.cwd()}: {exc}")
-        return
-    roots = set()
-    for entry in entries:
-        path = Path(entry["path"])
-        if str(entry.get("session_name", "")).casefold() == name.casefold() and path.is_dir():
-            owner = _config._linked_worktree_owner(path) if (path / ".git").is_file() else None
-            roots.add((owner or _config._project_root(path)).resolve())
-    if len(roots) == 1:
-        root = roots.pop()
-        if root != Path.cwd().resolve():
-            os.chdir(root)
-            reporter.phase("resume").outcome(f"{name} is recorded in {root}; launching from there")
-
-
 def _preflight_direnv(
     *, config: dict, dry_run: bool, project: str, project_prefix_override: str, remote: bool, reporter: LaunchReporter
 ) -> None:
@@ -2718,7 +2676,7 @@ def _do_session_launch(
     # on it is a regression that was already fixed once. So this
     # auto-installs when it can and otherwise prints remediation and continues.
     if resume and name and replay_recipe is None and not (remote or project or project_prefix_override):
-        _enter_recorded_repo(name, reporter)
+        _recorded_repo.enter_recorded_repo(name, reporter)
 
     if not no_direnv:
         _preflight_direnv(
@@ -3206,7 +3164,7 @@ def _do_session_launch(
         split=split,
     ):
         return
-    if probe and _holds_canonical_record(session_id):
+    if probe and _recorded_repo.holds_canonical_record(session_id):
         reporter.error(
             "session",
             f"{session_id} is the title of a canonical session this machine records, and a "
