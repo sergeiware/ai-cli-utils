@@ -44,8 +44,8 @@ def runtime_tree(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("shape", ["exec-wrapper", "npm-title"])
-@pytest.mark.parametrize("delay", [0, 60])
-def test_given_ac_g4_verified_runtime_when_startup_root_checked_then_subtree_allowed(runtime_tree, shape, delay):
+@pytest.mark.parametrize("delay", [0, 60, 61])
+def test_given_verified_runtime_when_server_root_checked_then_subtree_allowed(runtime_tree, shape, delay):
     tree = runtime_tree
     tree.child.create_time = lambda: 1000 + delay
     if shape == "npm-title":
@@ -56,7 +56,7 @@ def test_given_ac_g4_verified_runtime_when_startup_root_checked_then_subtree_all
 
 
 @pytest.mark.parametrize(
-    "mismatch", ["worker", "suffix", "late", "unknown", "exe", "extra", "blank", "nested", "probe", "birth"]
+    "mismatch", ["worker", "suffix", "early", "unknown", "exe", "extra", "blank", "nested", "probe", "birth"]
 )
 def test_given_ac_g5_unclassified_runtime_when_checked_then_background_refuses(runtime_tree, mismatch):
     tree = runtime_tree
@@ -64,8 +64,8 @@ def test_given_ac_g5_unclassified_runtime_when_checked_then_background_refuses(r
         tree.child.cmdline = lambda: [str(tree.root / "python"), "worker.py"]
     elif mismatch == "suffix":
         tree.argv.insert(1, "worker.py")
-    elif mismatch == "late":
-        tree.child.create_time = lambda: 1061
+    elif mismatch == "early":
+        tree.child.create_time = lambda: 999
     elif mismatch == "unknown":
         tree.child.cmdline = lambda: ["unknown"]
     elif mismatch == "exe":
@@ -346,7 +346,7 @@ def test_given_core_certificate_when_live_runtime_differs_then_gate_refuses(core
         tree.child.cmdline = lambda: [*tree.argv, "extra"]
     with pytest.raises(restart.Refusal, match="background-work") as caught:
         restart.descendants_gate(1, tree.cwd)
-    assert caught.value.detail == "unclassified live descendant"
+    assert caught.value.detail == f"unclassified live descendant: {Path(tree.argv[0]).name!r}"
 
 
 @pytest.mark.parametrize(
@@ -446,3 +446,23 @@ def test_given_core_certificate_when_receipt_key_gates_digest_then_other_plugin_
     assert claude_registration_digest(tree.claude, tree.receipt, identities) == tree.fixture["sha256"]
     with pytest.raises(ValueError):
         claude_registration_digest(tree.claude, tree.receipt, other)
+
+
+def test_given_core_certificate_when_path_and_handle_metadata_differ_then_gate_allows(core_tree, monkeypatch):
+    tree = core_tree
+    real_stat, real_lstat = Path.stat, Path.lstat
+
+    def skew(real):
+        def read(self, *args, **kwargs):
+            result = real(self, *args, **kwargs)
+            if not self.is_relative_to(tree.root):
+                return result
+            fields = {name: getattr(result, name) for name in dir(result) if name.startswith("st_")}
+            fields["st_ctime_ns"] += 1
+            return SimpleNamespace(**fields)
+
+        return read
+
+    monkeypatch.setattr(Path, "stat", skew(real_stat))
+    monkeypatch.setattr(Path, "lstat", skew(real_lstat))
+    restart.descendants_gate(1, tree.cwd)

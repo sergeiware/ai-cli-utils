@@ -39,7 +39,7 @@ from typing import TypeGuard
 import portalocker
 import psutil
 
-from . import config, health_pacing, session_health, session_run_state, tmux_binary
+from . import config, health_pacing, retry, session_health, session_run_state, tmux_binary
 from ._claude_registration import (
     CLAUDE_DIGEST_SCHEME,
     RegistrationIdentities,
@@ -82,6 +82,11 @@ class Refusal(Exception):
         self.reason = reason
         self.detail = detail
         super().__init__(reason)
+
+
+class _UnclassifiedDescendant(Refusal):
+    def __init__(self, program: str):
+        super().__init__("background-work", f"unclassified live descendant: {program!r}")
 
 
 def _object(path: Path) -> dict:
@@ -331,6 +336,10 @@ class _UnreadableTranscript(Refusal):
     """Transcript evidence is unavailable, rather than positive background work."""
 
 
+class _ChangingTranscript(_UnreadableTranscript):
+    pass
+
+
 class _UnfinishedBackgroundLaunch(Refusal):
     """A transcript launch has no matching completion yet."""
 
@@ -441,9 +450,27 @@ def _launch_floor(record: dict) -> float | None:
         return None
 
 
-def record_tail(record: dict, **options) -> list[dict]:
-    """``transcript_tail`` for a registry record, ignoring background launches older than its live process."""
-    return transcript_tail(transcript_path(record), _launch_floor(record), **options)
+def record_tail(record: dict, *, path: Path | None = None, retry_changes: bool = True) -> list[dict]:
+    path = transcript_path(record) if path is None else path
+    since = _launch_floor(record)
+    retention_days = _health_settings(config.load_config(read_only=True))["ledger_retention_days"]
+
+    def read(_attempt: retry.Attempt | None = None) -> list[dict]:
+        return transcript_tail(path, since, incremental=True, retention_days=retention_days)
+
+    if not retry_changes:
+        return read()
+    try:
+        return retry.run(
+            "restart_transcript",
+            read,
+            transient=lambda exc: isinstance(exc, _ChangingTranscript),
+            sleep=time.sleep,
+        )
+    except retry.RetryExhaustedError as exc:
+        raise _ChangingTranscript(
+            "background-work", f"transcript kept changing during reads ({exc.attempts} attempts)"
+        ) from exc
 
 
 def transcript_tail(
@@ -493,6 +520,8 @@ def transcript_tail(
                     while remaining:
                         chunk = source.read(min(CHUNK_SIZE, remaining))
                         if not chunk:
+                            if os.fstat(source.fileno()).st_size != before.st_size:
+                                raise _ChangingTranscript("background-work", "transcript changed during read")
                             raise ValueError("short transcript read")
                         remaining -= len(chunk)
                         lines = (pending + chunk).split(b"\n")
@@ -542,12 +571,13 @@ def transcript_tail(
                                 while tail_size > TAIL_LIMIT and tail:
                                     tail_size -= tail.popleft()[1]
                     after = os.fstat(source.fileno())
+                    changed = (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
                     if (
                         incremental
                         and last_line is not None
                         and seen
                         and (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
-                        and after.st_size >= before.st_size
+                        and (not changed or after.st_size > before.st_size)
                     ):
                         _ledger_save(
                             path,
@@ -560,12 +590,10 @@ def transcript_tail(
                             since,
                             skipped,
                         )
-                    if (
-                        pending
-                        or not seen
-                        or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
-                    ):
-                        raise ValueError("incomplete or changing transcript")
+                    if changed:
+                        raise _ChangingTranscript("background-work", "transcript changed during read")
+                    if pending or not seen:
+                        raise ValueError("incomplete transcript")
                 if tasks.execute("SELECT 1 FROM tasks WHERE launched = 1 AND completed = 0 LIMIT 1").fetchone():
                     raise _UnfinishedBackgroundLaunch("background-work", "unfinished background launch")
         result = _TranscriptTail(row for row, _ in tail)
@@ -596,6 +624,22 @@ def _completed_compaction(chain: list[dict]) -> bool:
     return True
 
 
+def _local_command_completed(caveat: dict, command: dict, result: dict) -> bool:
+    if result.get("type") != "system" or result.get("subtype") != "local_command":
+        return False
+    if any(row.get("type") != "user" or "toolUseResult" in row for row in (caveat, command)):
+        return False
+    warning = caveat.get("message", {}).get("content")
+    content = command.get("message", {}).get("content")
+    return (
+        caveat.get("isMeta") is True
+        and isinstance(warning, str)
+        and warning.startswith("<local-command-caveat>")
+        and isinstance(content, str)
+        and re.match(r"<command-name>/[^\s<>]+</command-name>", content) is not None
+    )
+
+
 def idle_gate(record: dict, rows: list[dict], settings: dict) -> None:
     try:
         quiet = time.time() - _timestamp(record.get("statusUpdatedAt"))
@@ -605,6 +649,8 @@ def idle_gate(record: dict, rows: list[dict], settings: dict) -> None:
         raise Refusal("busy", "registry is not settled idle")
     # Metadata/notifications can follow a completed turn; user/assistant/tool records cannot.
     chain = [row for row in rows if row.get("type") in ("user", "assistant", "system", "tool")]
+    while len(chain) >= 3 and _local_command_completed(*chain[-3:]):
+        del chain[-3:]
     if not chain or (chain[-1].get("subtype") != "turn_duration" and not _completed_compaction(chain)):
         raise Refusal("busy", "transcript has no final turn boundary")
     turn_end = next((row for row in reversed(chain) if row.get("subtype") == "turn_duration"), None)
@@ -628,7 +674,23 @@ def _base_model(model: str) -> str:
     return re.sub(r"-v\d+:\d+$", "", model)
 
 
-def context_gate(rows: list[dict], settings: dict) -> bool:
+def _client_model(pid: int) -> str:
+    try:
+        argv = iter(psutil.Process(pid).cmdline()[1:])
+    except (OSError, psutil.Error, SystemError):
+        return ""
+    model = ""
+    for arg in argv:
+        if arg == "--":
+            break
+        if arg == "--model":
+            model = next(argv, "")
+        elif arg.startswith("--model="):
+            model = arg.partition("=")[2]
+    return model
+
+
+def context_gate(rows: list[dict], settings: dict, pid: int | None = None) -> bool:
     boundary = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].get("subtype") == "compact_boundary"), None)
     if boundary is not None:
         following = rows[boundary + 1 :]
@@ -672,16 +734,37 @@ def context_gate(rows: list[dict], settings: dict) -> bool:
     model = message.get("model", "")
     if not window:
         base = _base_model(model) if isinstance(model, str) else ""
+        family = base.removeprefix("claude-").partition("-")[0]
         requested = latest.get("requestedModel")
+        launched = _client_model(pid) if pid is not None else ""
         if (
+            base.startswith("claude-")
+            and family
+            and family != "haiku"
+            and any(
+                isinstance(choice, str)
+                and re.fullmatch(r"[A-Za-z0-9._:/@-]+\[1m\]", choice)
+                and ((choice_base := _base_model(choice)) == family or choice_base.startswith(f"claude-{family}-"))
+                for choice in (requested, launched)
+            )
+        ):
+            window = 1_000_000
+        elif (
             isinstance(requested, str)
-            and re.fullmatch(r"[A-Za-z0-9._:/@-]+(\[1m\])?", requested)
+            and re.fullmatch(r"[A-Za-z0-9._:/@-]+", requested)
             and _base_model(requested) == base
         ):
             model = requested
-        window = MODEL_WINDOWS.get(model, MODEL_WINDOWS.get(base)) if isinstance(model, str) else None
-        if isinstance(model, str) and model.endswith("[1m]") and base in MODEL_WINDOWS and "haiku" not in base:
+        if (
+            not window
+            and isinstance(model, str)
+            and model.endswith("[1m]")
+            and base in MODEL_WINDOWS
+            and family != "haiku"
+        ):
             window = 1_000_000
+        if not window:
+            window = MODEL_WINDOWS.get(base)
     return bool(window and 100 * sum(tokens) / window <= settings["context_threshold_pct"])
 
 
@@ -716,9 +799,9 @@ def context_pre_step(
 
     # Capability probes can take time; repeat the idle/background checks after them.
     current = fresh()
-    idle_gate(current, transcript_tail(path, _launch_floor(current)), settings)
+    idle_gate(current, record_tail(current, path=path), settings)
     descendants_gate(current["pid"], Path(current["cwd"]), current.get("name"))
-    rows = transcript_tail(path, _launch_floor(current))
+    rows = record_tail(current, path=path)
     idle_gate(_fresh(record_path, record), rows, settings)
     check_lock()
     before = boundaries(rows)
@@ -733,7 +816,11 @@ def context_pre_step(
         current = fresh(require_idle=False)
         last_pass_detail = ""
         try:
-            rows = transcript_tail(path, _launch_floor(current))
+            rows = record_tail(current, path=path, retry_changes=False)
+        except _ChangingTranscript:
+            rows = None
+            idle_since = None
+            last_pass_detail = "; transcript changed during the last read"
         except _UnreadableTranscript:
             rows = None
             idle_since = None
@@ -897,11 +984,33 @@ def _mcp_allowlist() -> list[dict]:
     """Consume installer-verified shapes; never derive trust from live children."""
     path = config.get_xdg_config_home() / "restart-session.d" / "mcp-servers.toml"
     try:
+        return retry.run(
+            "restart_mcp_allowlist",
+            lambda attempt: _read_mcp_allowlist(path, missing_ok=attempt.number == 1),
+            transient=lambda exc: isinstance(exc, Refusal),
+            sleep=time.sleep,
+        )
+    except retry.RetryExhaustedError as exc:
+        raise exc.last from exc.last.__cause__
+
+
+def _file_stamp(status: os.stat_result) -> tuple[int, int, int, int, int]:
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns
+
+
+def _reopened_stamp(path: Path) -> tuple[int, int, int, int, int]:
+    with path.open("rb") as source:
+        return _file_stamp(os.fstat(source.fileno()))
+
+
+def _read_mcp_allowlist(path: Path, *, missing_ok: bool) -> list[dict]:
+    try:
         with path.open("rb") as source:
+            opened = _file_stamp(os.fstat(source.fileno()))
             data = tomllib.load(source)
-    except FileNotFoundError:
-        return []
     except (OSError, ValueError) as exc:
+        if missing_ok and isinstance(exc, FileNotFoundError):
+            return []
         raise Refusal("background-work", "MCP allowlist unreadable; regenerate the allowlist") from exc
     if type(data.get("version")) is int and data["version"] == 1:
         raise Refusal(
@@ -913,6 +1022,7 @@ def _mcp_allowlist() -> list[dict]:
             raise ValueError("invalid schema")
         identities = parse_identities(data["registration_identities"]) if "registration_identities" in data else None
         names = set()
+        verified = []
         for entry in data["servers"]:
             if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not entry["name"]:
                 raise ValueError("missing entry name")
@@ -954,16 +1064,19 @@ def _mcp_allowlist() -> list[dict]:
                 with identity.open("rb") as source:
                     before = os.fstat(source.fileno())
                     digest = hashlib.file_digest(source, "sha256").hexdigest()
-                    after = os.fstat(source.fileno())
-                if (
-                    before.st_size != stamp["size"]
-                    or digest != stamp["sha256"]
-                    or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
-                ):
+                if before.st_size != stamp["size"] or digest != stamp["sha256"]:
                     raise ValueError("stale identity stamp")
+                verified.append((name, identity, _file_stamp(before)))
             if Path(executable) not in paths:
                 raise ValueError("executable stamp missing")
             _validate_mcp_registration(entry, paths, identities)
+        for entry_name, identity, expected in verified:
+            name = entry_name
+            if identity.is_symlink() or _reopened_stamp(identity) != expected:
+                raise ValueError("stale identity stamp")
+        name = path.name
+        if _reopened_stamp(path) != opened:
+            raise ValueError("allowlist changed during read")
         return data["servers"]
     except (OSError, ValueError, TypeError) as exc:
         raise Refusal(
@@ -1085,7 +1198,7 @@ def descendants_gate(pid: int, cwd: Path, session: str | None = None) -> None:
                 server = False
                 if parent == pid and (commands or entries):
                     born = child.create_time()
-                    if _number(started) and _number(born) and 0 <= born - started <= 60:
+                    if _number(started) and _number(born) and born >= started:
                         argv = child.cmdline()
                         matching = [entry for entry in entries if _mcp_runtime_matches(child, argv, [entry])]
                         server = bool(matching)
@@ -1093,7 +1206,7 @@ def descendants_gate(pid: int, cwd: Path, session: str | None = None) -> None:
                             runtimes[child_id] = matching
                         if not server:
                             for command, args in commands:
-                                if _mcp_matches(argv, command, args, cwd):
+                                if (args or born - started <= 60) and _mcp_matches(argv, command, args, cwd):
                                     server = True
                                     break
                 if session and not server and parent not in allowed:
@@ -1122,7 +1235,12 @@ def descendants_gate(pid: int, cwd: Path, session: str | None = None) -> None:
                     del pending[child_id]
                     progress = True
             if not progress:
-                raise Refusal("background-work", "unclassified live descendant")
+                child = next(iter(pending.values()))
+                argv = child.cmdline()
+                program = argv[0] if argv else ""
+                if any(char.isspace() for char in program):
+                    program = child.exe()
+                raise _UnclassifiedDescendant(Path(program).name or "unknown program")
         for root, matching in runtimes.items():
             _mcp_npx_descendants(helpers.get(root, []), matching, cwd)
     # SystemError: psutil on macOS can raise it reading a descendant's argv (sysctl
@@ -1746,7 +1864,7 @@ def assess(
     rows = record_tail(record)
     idle_gate(record, rows, settings)
     descendants_gate(record["pid"], cwd, record.get("name"))
-    if not context_gate(rows, settings):
+    if not context_gate(rows, settings, record["pid"]):
         detail = (
             context_pre_step(record, settings, commands, record_path, managed, check_lock)
             if pre_step and settings["pre_step"]
@@ -2602,18 +2720,17 @@ def _reconcile_failed_request(record: dict, check_lock: Callable[[], None]) -> b
 
 def _check(record: dict, settings: dict, commands: dict) -> dict:
     gates = {}
+    details = []
     cwd = Path(record.get("cwd") or Path.cwd())
 
     rows: list[dict] = []
     unreadable: Refusal | None = None
     try:
-        rows = record_tail(
-            record,
-            incremental=True,
-            retention_days=_health_settings(config.load_config())["ledger_retention_days"],
-        )
+        rows = record_tail(record)
     except Refusal as exc:
         unreadable = exc
+        if isinstance(exc, _ChangingTranscript):
+            details.append(exc.detail)
 
     def transcript_rows() -> list[dict]:
         if unreadable is not None:
@@ -2632,8 +2749,10 @@ def _check(record: dict, settings: dict, commands: dict) -> dict:
             gates[name] = "PASS"
         except Refusal as exc:
             gates[name] = exc.reason
+            if isinstance(exc, _UnclassifiedDescendant):
+                details.append(exc.detail)
     try:
-        gates["context"] = "PASS" if context_gate(transcript_rows(), settings) else "context"
+        gates["context"] = "PASS" if context_gate(transcript_rows(), settings, record.get("pid")) else "context"
     except Refusal as exc:
         gates["context"] = exc.reason
     session, _ = _pane(record)
@@ -2662,6 +2781,7 @@ def _check(record: dict, settings: dict, commands: dict) -> dict:
     passed = all(value == "PASS" for value in gates.values())
     return _report(
         "ready" if passed else "refused",
+        detail="; ".join(details),
         gates=gates,
         triggers=trigger_verdicts(record, commands),
         skipped_rows=getattr(rows, "skipped", 0),
