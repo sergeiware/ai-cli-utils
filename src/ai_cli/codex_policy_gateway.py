@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import contextlib
 import json
+import os
 import signal
 import sys
 import tomllib
@@ -142,8 +143,43 @@ def desired_sandbox_policy(policy: LaunchPolicy, config_result: dict[str, Any]) 
     return None
 
 
+def _is_codex_thread_viz_root(path_str: str, thread_id: str | None) -> bool:
+    if not thread_id:
+        return False
+    codex_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")).resolve()
+    viz_root = codex_home / "visualizations"
+    resolved = Path(path_str).resolve()
+    return resolved.name == thread_id and resolved.is_relative_to(viz_root)
+
+
+def _sandbox_matches(actual: object, desired: dict[str, Any], cwd: str | None, thread_id: str | None = None) -> bool:
+    if actual == desired:
+        return True
+    if not isinstance(actual, dict) or actual.get("type") != desired.get("type"):
+        return False
+    if desired.get("type") != "workspaceWrite":
+        return False
+    for key in ("networkAccess", "excludeTmpdirEnvVar", "excludeSlashTmp"):
+        if actual.get(key) != desired.get(key):
+            return False
+    actual_roots = actual.get("writableRoots")
+    desired_roots = desired.get("writableRoots")
+    if not isinstance(actual_roots, list) or not isinstance(desired_roots, list):
+        return False
+    cwd_set = {str(Path(cwd).resolve())} if isinstance(cwd, str) and cwd else set()
+    actual_set = {str(Path(r).resolve()) for r in actual_roots if isinstance(r, str)} | cwd_set
+    desired_set = {str(Path(r).resolve()) for r in desired_roots if isinstance(r, str)} | cwd_set
+    if desired_set - actual_set:
+        return False
+    extra = actual_set - desired_set
+    return all(_is_codex_thread_viz_root(root, thread_id) for root in extra)
+
+
 def _policy_matches(result: dict[str, Any], desired_sp: dict[str, Any] | None, desired_ap: str | None) -> bool:
-    if desired_sp is not None and result.get("sandbox") != desired_sp:
+    cwd = result.get("cwd") if isinstance(result.get("cwd"), str) else None
+    thread = result.get("thread")
+    thread_id = thread.get("id") if isinstance(thread, dict) and isinstance(thread.get("id"), str) else None
+    if desired_sp is not None and not _sandbox_matches(result.get("sandbox"), desired_sp, cwd, thread_id):
         return False
     return not (desired_ap is not None and result.get("approvalPolicy") != desired_ap)
 
@@ -341,7 +377,11 @@ class PolicyGatewaySession:
                 self._settings_notify_waiter = None
 
         if not _policy_matches(effective, desired_sp, desired_ap):
-            raise RuntimeError("effective server policy does not match launch policy")
+            raise RuntimeError(
+                f"effective server policy does not match launch policy "
+                f"(actual_sandbox={effective.get('sandbox')}, desired_sandbox={desired_sp}, "
+                f"actual_approval={effective.get('approvalPolicy')}, desired_approval={desired_ap})"
+            )
 
         readback = capture_policy_readback(effective, config, {})
         fence = PolicyFence(readback, lambda: live(self._owner))

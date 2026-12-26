@@ -328,3 +328,42 @@ def test_given_poisoned_fence_when_later_turn_arrives_then_returns_clear_restart
             await backend.wait_closed()
 
     asyncio.run(exercise())
+
+
+def test_given_cwd_dedup_and_thread_visualization_root_when_matching_sandbox_then_allows_only_expected_roots(
+    tmp_path, monkeypatch
+):
+    from ai_cli.codex_policy_gateway import _sandbox_matches
+
+    codex_home = tmp_path / "codex-home"
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    viz_dir = str(codex_home / "visualizations" / "2026" / "12" / "07" / "thread-123")
+    desired = {
+        "type": "workspaceWrite",
+        "writableRoots": ["/workspace", "/allowed"],
+        "networkAccess": True,
+        "excludeTmpdirEnvVar": True,
+        "excludeSlashTmp": True,
+    }
+    actual_with_viz_and_dedup = {
+        "type": "workspaceWrite",
+        "writableRoots": [viz_dir, "/allowed"],
+        "networkAccess": True,
+        "excludeTmpdirEnvVar": True,
+        "excludeSlashTmp": True,
+    }
+    assert _sandbox_matches(actual_with_viz_and_dedup, desired, "/workspace", "thread-123")
+
+    wrong_thread_viz = str(codex_home / "visualizations" / "2026" / "12" / "07" / "other-thread")
+    assert not _sandbox_matches(
+        {**desired, "writableRoots": [wrong_thread_viz, "/allowed"]},
+        desired,
+        "/workspace",
+        "thread-123",
+    )
+    assert not _sandbox_matches(
+        {**desired, "writableRoots": ["/unexpected", "/allowed"]},
+        desired,
+        "/workspace",
+        "thread-123",
+    )
