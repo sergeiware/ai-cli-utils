@@ -1205,7 +1205,8 @@ def test_given_large_checked_transcript_when_read_races_an_append_then_retries_f
     original_rows = world.transcript.read_bytes()
     world.transcript.write_bytes(padding * (restart.TAIL_LIMIT // len(padding) + 1) + original_rows)
     code, report, _ = world.cli("-Y", SESSION_ID)
-    assert (code, report["reason"]) == (0, "ready"), report
+    blocked = {gate: verdict for gate, verdict in report.get("gates", {}).items() if verdict != "PASS"}
+    assert (code, report["reason"]) == (0, "ready"), f"blocked={blocked} detail={report['detail']}"
     assert not world.signals
 
     appended = b'{"type":"progress"}\n'
