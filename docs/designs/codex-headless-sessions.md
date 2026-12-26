@@ -74,8 +74,13 @@ environment. The driver sets the session's own variables for its thread through
 `shell_environment_policy.set`: the `AI_` and `BEADS_` families, the tmux pane, the virtual
 environment, `PATH` and a few single names. A thread's configuration is stored and can be shown by
 a client, so a variable whose name suggests a secret, a URL that carries a password and the
-launcher's own `AI_CLI_` variables are never passed. Hooks do not get these variables: Codex starts them with the daemon's environment, and they have to find the session from
-the `session_id` in their input.
+launcher's own `AI_CLI_` variables are never passed.
+
+Hooks do not get these variables: Codex starts them with the daemon's environment, and they have to
+find the session from the `session_id` in their input. For them the driver writes the same variables to
+`codex-threads/<thread id>.env` in the state directory, one `NAME=value` per line, and removes the
+file when the session ends. `AI_CODEX_DRIVER_PID` in it is the driver's process; when that process
+is gone, the file is stale and must not be used.
 
 ## The notification publisher's view
 

@@ -28,6 +28,7 @@ from pathlib import Path
 
 from . import codex_daemon, output
 from . import config as _config
+from .atomic_file import replace_file, write_private
 from .codex_daemon import Client, DaemonLost, Refused
 from .codex_session import _take_prompt, write_pane_binding
 from .launch_permissions import SESSION_NAME_ENV
@@ -177,6 +178,26 @@ def shell_environment(environ: Mapping[str, str]) -> dict[str, str]:
     }
 
 
+def thread_file(thread: str) -> Path:
+    return _config.get_xdg_state_home() / "codex-threads" / f"{thread}.env"
+
+
+def publish_thread(thread: str, environ: Mapping[str, str]) -> None:
+    """Say which session a thread belongs to, one ``NAME=value`` per line.
+
+    Codex runs a thread's hooks as children of the daemon, with the daemon's environment, so the
+    thread id in a hook's input is all that names the session. ``AI_CODEX_DRIVER_PID`` is this
+    process: a file whose driver is gone is stale.
+    """
+    values = {**shell_environment(environ), "AI_CODEX_DRIVER_PID": str(os.getpid())}
+    text = "".join(f"{name}={value}\n" for name, value in sorted(values.items()) if "\n" not in value)
+    target = thread_file(thread)
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    staging = target.with_suffix(f".{os.getpid()}.tmp")
+    write_private(staging, text.encode())
+    replace_file(staging, target)
+
+
 def thread_params(options: Options, environ: Mapping[str, str], cwd: str) -> dict:
     config = dict(options.config)
     variables = shell_environment(environ)
@@ -306,6 +327,7 @@ class Session:
         self.thread = thread["id"]
         if thread.get("name") != self.name:
             await client.call("thread/name/set", {"threadId": self.thread, "name": self.name})
+        publish_thread(self.thread, os.environ)
         await self.confirm(thread.get("path"))
         pane = os.environ.get("TMUX_PANE", "")
         if pane.startswith("%") and (failure := await asyncio.to_thread(write_pane_binding, self.thread, pane)):
@@ -579,6 +601,8 @@ async def drive(session: Session, first_prompt: str | None) -> int:
     for task in everything:
         task.cancel()
     results = await asyncio.gather(*everything, return_exceptions=True)
+    if session.thread is not None:
+        thread_file(session.thread).unlink(missing_ok=True)
     for result in results:
         if isinstance(result, Exception):
             raise result

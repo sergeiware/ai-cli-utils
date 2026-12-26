@@ -284,18 +284,22 @@ def test_first_finished_turn_makes_the_thread_resumable_by_the_next_launch(daemo
 @posix_only
 def test_typed_lines_are_prompts_and_a_pasted_block_is_one_prompt(daemon, pane):
     session = pane()
+
+    def submitted() -> list[dict]:
+        return daemon.sent("turn/start") + daemon.sent("turn/steer")
+
     session.shows("runs in the shared daemon")
     session.type("fix the tesy\x7ft\n")
-    until(lambda: len(daemon.sent("turn/start")) == 1, "the first prompt")
+    until(lambda: len(submitted()) == 1, "the first prompt")
     session.type("line one\nline two\n")
-    until(lambda: len(daemon.sent("turn/start")) == 2, "the pasted prompt")
+    until(lambda: len(submitted()) == 2, "the pasted prompt")
     session.type("\x1b[200~held\n\x1b[201~")
     session.type("\n")
-    until(lambda: len(daemon.sent("turn/start")) == 3, "the bracketed paste")
+    until(lambda: len(submitted()) == 3, "the bracketed paste")
 
-    prompts = [params["input"][0]["text"] for params in daemon.sent("turn/start")]
+    prompts = [params["input"][0]["text"] for params in submitted()]
     assert prompts == ["fix the test", "line one\nline two", "held"]
-    assert {params["threadId"] for params in daemon.sent("turn/start")} == {MINE}
+    assert {params["threadId"] for params in submitted()} == {MINE}
 
 
 @posix_only
@@ -555,3 +559,17 @@ def test_prompts_typed_while_one_is_being_sent_are_each_sent_once_and_join_its_t
     until(lambda: len(daemon.sent("turn/steer")) == 2, "both later prompts")
     texts = [params["input"][0]["text"] for name in ("turn/start", "turn/steer") for params in daemon.sent(name)]
     assert texts == ["first", "second", "third"]
+
+
+@posix_only
+def test_hooks_can_find_the_session_of_a_thread_while_its_driver_runs(root, daemon, pane):
+    session = pane(env={"AI_SESSION_NAME": "myproject-1", "AI_ACCESS_TOKEN": "x"})
+    session.shows("runs in the shared daemon")
+    record = next((root / "state").rglob("codex-threads/*.env"))
+    lines = record.read_text().splitlines()
+    assert record.stem == daemon.sent("thread/name/set")[0]["threadId"]
+    assert "AI_SESSION_NAME=myproject-1" in lines
+    assert f"AI_CODEX_DRIVER_PID={session.process.pid}" in lines
+    assert not any("TOKEN" in line for line in lines)
+    session.type("/quit\n")
+    until(lambda: not record.exists(), "the record to go")
