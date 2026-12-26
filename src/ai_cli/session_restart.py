@@ -671,7 +671,23 @@ def _base_model(model: str) -> str:
     return re.sub(r"-v\d+:\d+$", "", model)
 
 
-def context_gate(rows: list[dict], settings: dict) -> bool:
+def _client_model(pid: int) -> str:
+    try:
+        argv = iter(psutil.Process(pid).cmdline()[1:])
+    except (OSError, psutil.Error, SystemError):
+        return ""
+    model = ""
+    for arg in argv:
+        if arg == "--":
+            break
+        if arg == "--model":
+            model = next(argv, "")
+        elif arg.startswith("--model="):
+            model = arg.partition("=")[2]
+    return model
+
+
+def context_gate(rows: list[dict], settings: dict, pid: int | None = None) -> bool:
     boundary = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].get("subtype") == "compact_boundary"), None)
     if boundary is not None:
         following = rows[boundary + 1 :]
@@ -715,16 +731,37 @@ def context_gate(rows: list[dict], settings: dict) -> bool:
     model = message.get("model", "")
     if not window:
         base = _base_model(model) if isinstance(model, str) else ""
+        family = base.removeprefix("claude-").partition("-")[0]
         requested = latest.get("requestedModel")
+        launched = _client_model(pid) if pid is not None else ""
         if (
+            base.startswith("claude-")
+            and family
+            and family != "haiku"
+            and any(
+                isinstance(choice, str)
+                and re.fullmatch(r"[A-Za-z0-9._:/@-]+\[1m\]", choice)
+                and ((choice_base := _base_model(choice)) == family or choice_base.startswith(f"claude-{family}-"))
+                for choice in (requested, launched)
+            )
+        ):
+            window = 1_000_000
+        elif (
             isinstance(requested, str)
-            and re.fullmatch(r"[A-Za-z0-9._:/@-]+(\[1m\])?", requested)
+            and re.fullmatch(r"[A-Za-z0-9._:/@-]+", requested)
             and _base_model(requested) == base
         ):
             model = requested
-        window = MODEL_WINDOWS.get(model, MODEL_WINDOWS.get(base)) if isinstance(model, str) else None
-        if isinstance(model, str) and model.endswith("[1m]") and base in MODEL_WINDOWS and "haiku" not in base:
+        if (
+            not window
+            and isinstance(model, str)
+            and model.endswith("[1m]")
+            and base in MODEL_WINDOWS
+            and family != "haiku"
+        ):
             window = 1_000_000
+        if not window:
+            window = MODEL_WINDOWS.get(base)
     return bool(window and 100 * sum(tokens) / window <= settings["context_threshold_pct"])
 
 
@@ -1819,7 +1856,7 @@ def assess(
     rows = record_tail(record)
     idle_gate(record, rows, settings)
     descendants_gate(record["pid"], cwd, record.get("name"))
-    if not context_gate(rows, settings):
+    if not context_gate(rows, settings, record["pid"]):
         detail = (
             context_pre_step(record, settings, commands, record_path, managed, check_lock)
             if pre_step and settings["pre_step"]
@@ -2707,7 +2744,7 @@ def _check(record: dict, settings: dict, commands: dict) -> dict:
             if isinstance(exc, _UnclassifiedDescendant):
                 details.append(exc.detail)
     try:
-        gates["context"] = "PASS" if context_gate(transcript_rows(), settings) else "context"
+        gates["context"] = "PASS" if context_gate(transcript_rows(), settings, record.get("pid")) else "context"
     except Refusal as exc:
         gates["context"] = exc.reason
     session, _ = _pane(record)

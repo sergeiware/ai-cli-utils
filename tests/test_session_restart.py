@@ -369,6 +369,7 @@ def world(tmp_path, monkeypatch):
         ended=False,
         identities={},
         children=[],
+        client_argv=["claude"],
         signals=[],
         observer="seen",
         injected=[],
@@ -423,6 +424,8 @@ def world(tmp_path, monkeypatch):
             return [Process(102), Process(103)]
 
         def cmdline(self):
+            if self.pid == record["pid"]:
+                return state_obj.client_argv
             return ["bash", str(script), "--ai-cli-child-body"]
 
         def children(self, recursive=False):
@@ -3006,6 +3009,43 @@ def test_given_context_evidence_when_checked_then_conservative_window(world, kin
     assert report["reason"] == ("restarted" if expected else "context")
     if not expected:
         assert not world.signals and not world.injected
+
+
+@pytest.mark.parametrize(
+    ("client_args", "answer", "requested", "override", "tokens", "allowed"),
+    [
+        (["--model", "opus[1m]"], "claude-opus-5-6", None, 0, 200_000, True),
+        (["--model=opus[1m]"], "claude-opus-5-6", None, 0, 200_001, False),
+        (["--model=opus[1m]"], "claude-opus-5-6", None, 0, 150_000, True),
+        (["--model", "opus[1m]"], "claude-sonnet-5-5", None, 0, 150_000, False),
+        (["--model", "opus[1m]"], "claude-sonnet-5-5", None, 0, 40_000, True),
+        (["--model", "opus"], "claude-opus-5-5", None, 0, 40_001, False),
+        ([], "claude-opus-5-6", "opus[1m]", 0, 150_000, True),
+        ([], "claude-opus-5-6", "claude-opus-5-6[1m]", 0, 150_000, True),
+        (["--model=haiku[1m]"], "claude-haiku-5-5", "haiku[1m]", 0, 150_000, False),
+        (["--model=opus[1m]"], "claude-opus-5-6", None, 200_000, 150_000, False),
+    ],
+)
+def test_given_session_model_evidence_when_check_runs_then_context_window_applies(
+    world, client_args, answer, requested, override, tokens, allowed
+):
+    world.client_argv.extend(client_args)
+    row = world.rows[0]
+    if answer == "claude-sonnet-5-5":
+        world.rows.insert(0, {**row, "message": {**row["message"], "model": "claude-opus-5-6", "id": "turn-0"}})
+    row["message"]["model"] = answer
+    row["message"]["usage"]["input_tokens"] = tokens
+    if requested is not None:
+        row["requestedModel"] = requested
+    if override:
+        world.settings["restart_session"]["context_window_tokens"] = override
+    world.write()
+
+    code, report, _ = world.cli("--restart-check", SESSION_ID)
+
+    assert code == (0 if allowed else 1)
+    assert report["gates"]["context"] == ("PASS" if allowed else "context")
+    assert not world.signals and not world.injected
 
 
 @pytest.fixture

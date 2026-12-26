@@ -677,15 +677,17 @@ with `background-work`; non-npx entries retain their existing behavior.
 
 Context must be at or below 20 percent, or within one assistant turn of an automatic
 compaction. Missing usage and unknown model windows do not count as zero.
-`context_window_tokens` wins over transcript window evidence. Otherwise, the latest
-main-chain assistant usage row's matching `requestedModel` takes precedence: `[1m]`
-selects 1,000,000 for known non-haiku models; an untagged request selects the base
-table window (200,000 for known models), even when `message.model` has `[1m]`.
+`context_window_tokens` wins over all session window evidence. Otherwise, `[1m]` on
+the client's `--model` option or the latest main-chain assistant usage row's
+`requestedModel` selects 1,000,000 when the answering model belongs to the same
+non-haiku family. This includes aliases such as `opus[1m]`. Without that evidence, a
+matching `requestedModel` without the tag selects the base table window (200,000
+for known models), even when `message.model` has `[1m]`.
 Provider prefixes through the last `anthropic.` and trailing Bedrock `-v<digits>:<digits>`
 versions are stripped when comparing bases and looking up windows. A malformed or
 mismatched request is ignored: fall back to a `[1m]` suffix on `message.model`
-(known non-haiku models only), then the model table. Unknown windows require an
-explicit override. The status line assumes 1,000,000 for the Claude 5 family, so
+(known non-haiku models only), then the model table. With no session or table
+evidence, set an explicit override. The status line assumes 1,000,000 for the Claude 5 family, so
 its percentage can differ from this gate's. A manual compaction passes only
 through the percentage gate.
 
