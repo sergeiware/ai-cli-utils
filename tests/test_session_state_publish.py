@@ -290,6 +290,22 @@ def test_publish_host_override_when_rendering_then_local_records_remain_visible(
     assert set(rendered["sessions"]) == {"c-session-1"}
 
 
+@pytest.mark.parametrize("heartbeat", [600, 0])
+def test_given_unchanged_state_when_the_heartbeat_elapses_then_only_an_enabled_heartbeat_republishes(
+    publishing, heartbeat
+):
+    _, remote, cfg, clock = publishing
+    cfg["session_relaunch"]["publish"]["heartbeat_seconds"] = heartbeat
+    ref = "refs/heads/fleet-sessions/host-a"
+    assert publish.publish(tick=True).published
+    first = git(remote, "rev-parse", ref)
+    clock[0] += 599
+    assert publish.publish(tick=True).reason == "no dirty session state"
+    clock[0] += 1
+    assert publish.publish(tick=True).published is bool(heartbeat)
+    assert (git(remote, "rev-parse", ref) != first) is bool(heartbeat)
+
+
 def test_nothing_to_publish_when_ticks_run_then_routine_outcomes_log_below_warning(publishing, caplog):
     _, _, _, clock = publishing
     with caplog.at_level("DEBUG", logger="ai_cli.session_state_publish"):

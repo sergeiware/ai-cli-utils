@@ -1247,7 +1247,9 @@ tmux session with exactly its name while this host holds its name row), retire i
 worktree (`retire-session`), delete each anchored branch whose tip is contained in its
 upstream or `origin/main` (any other is kept and named), copy the client transcript into
 `session-deletions/` in the state directory and read it back before removing it, then
-release the name. The first refusal stops the chain with that step's own message; a
+release the name. For an Antigravity session it archives the conversation's files
+and its index entries, removes both, and prints the commands that put them back; a
+conversation that also belongs to another workspace is refused. The first refusal stops the chain with that step's own message; a
 re-run continues from the first step not yet done. Run on another host, a recorded
 remote mirror routes it to the owning host; with no mirror it prints the command to run
 there.

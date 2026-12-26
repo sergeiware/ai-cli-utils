@@ -159,6 +159,7 @@ The tool installs as a single `ai` command. There is no server component — all
 | `session_cli/` | The engine commands `ai c`, `ai g`, `ai p` and `ai cx`: their shared options, the dispatch to an ordinary or a firstmate (chief) launch, the launch-time install check and re-exec, the optional Dolt server and wake sidecar ensures, and `ai attach`. One-way imports: its `command` module uses `chief`, `install` and `services`, and `chief` uses `attach`; none imports `main.py` |
 | `session_clients.py` | Unified contract (find, probe, rename, roll back) across AI client session stores |
 | `session_commands.py` | Session lifecycle, relaunch, and publication commands |
+| `agy_records.py` | Archive, remove and restore Antigravity conversation index entries |
 | `session_delete.py` | Delete every artifact of one session and free its name (`ai delete-session`) |
 | `session_enrol.py` | Validate live launch evidence before enrolling relaunch recipes and refreshing scripts |
 | `session_exit.py` | Durable, generation-fenced teardown for owning-host sessions |

@@ -1937,7 +1937,7 @@ Check this host's registered sessions against tmux, checkouts, transcripts, hear
 ai sessions publish [OPTIONS]
 ```
 
-Publish a session snapshot to the configured repo. A missing snapshot or a changed publication host ID publishes immediately. Other updates wait for the debounce window.
+Publish a session snapshot to the configured repo. A missing snapshot or a changed publication host ID publishes immediately. Other updates wait for the debounce window. An unchanged snapshot is published again after `heartbeat_seconds` (10 minutes by default), and `ai sessions list` marks a snapshot stale after 2.5 times that.
 
 | Short | Long | Value | Description |
 |---|---|---|---|

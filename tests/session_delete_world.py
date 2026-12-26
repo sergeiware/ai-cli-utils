@@ -48,7 +48,8 @@ class FakeTmux:
 
 
 @pytest.fixture
-def world(tmp_path, monkeypatch):
+def world(tmp_path, monkeypatch, request):
+    client = getattr(request, "param", "claude-code")
     fleet = build_fleet(tmp_path, monkeypatch)
     monkeypatch.setattr("ai_cli.session_naming.resolve_host_alias", lambda: "box")
     monkeypatch.setattr(psutil.Process, "parents", lambda self: [])
@@ -89,7 +90,7 @@ def world(tmp_path, monkeypatch):
         host_alias="box",
         label=None,
         machine=HOST,
-        client="claude-code",
+        client=client,
         worktree=True,
     )
     row = reg.reserve_hand_chosen(
