@@ -74,12 +74,12 @@ class Daemon:
         self.path.unlink(missing_ok=True)
 
     def rollout(self, thread: str) -> Path:
-        return self.home / "sessions" / f"rollout-2026-01-01T00-00-00-{thread}.jsonl"
+        return self.home / "sessions" / "2026" / "01" / "01" / f"rollout-2026-01-01T00-00-00-{thread}.jsonl"
 
     def finish_turn(self, thread: str, cwd: Path) -> None:
         """Save the thread's rollout, as Codex does in its first turn, then report the turn's end."""
         rollout = self.rollout(thread)
-        rollout.parent.mkdir(exist_ok=True)
+        rollout.parent.mkdir(parents=True, exist_ok=True)
         rollout.write_text(json.dumps({"type": "session_meta", "payload": {"id": thread, "cwd": str(cwd)}}) + "\n")
         self.notify("turn/completed", threadId=thread, turn={"id": "turn-1", "status": "completed"})
 

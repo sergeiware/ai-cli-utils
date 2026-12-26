@@ -124,7 +124,8 @@ def test_given_user_codex_when_supervised_detached_launch_starts_then_it_is_foun
     ai = clean_bin / "ai"
     ai.write_text(
         '#!/bin/sh\ncase "$1 $2" in\n'
-        '  "sessions _begin"|"sessions _sequence"|"sessions mark") exec python3 -m ai_cli.main "$@";;\n'
+        '  "sessions _begin"|"sessions _sequence"|"sessions mark"|"internal codex-headless-check")\n'
+        '    exec python3 -m ai_cli.main "$@";;\n'
         "esac\nexit 0\n"
     )
     ai.chmod(0o755)

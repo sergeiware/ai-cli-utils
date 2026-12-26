@@ -59,7 +59,8 @@ _SECRET_NAMES = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH")
 _COMMAND = re.compile(r"/([a-z][a-z-]*)(?:\s+(.*))?", re.DOTALL)
 _ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|O.|.)")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
-_PASTE_ON, _PASTE_OFF = "\x1b[200~", "\x1b[201~"
+_BRACKETED_PASTE = ("\x1b[200~", "\x1b[201~", "\x1b[?2004h", "\x1b[?2004l")
+_PASTE_ON, _PASTE_OFF, _PASTE_ENABLE, _PASTE_DISABLE = _BRACKETED_PASTE
 _CONFIRM_SECONDS = 60
 
 
@@ -501,11 +502,11 @@ def _pane_input(descriptor: int):
 
     saved = termios.tcgetattr(descriptor)
     tty.setcbreak(descriptor)
-    output.raw(Untagged.TERMINAL_CONTROL, "\x1b[?2004h", nl=False)
+    output.raw(Untagged.TERMINAL_CONTROL, _PASTE_ENABLE, nl=False)
     try:
         yield
     finally:
-        output.raw(Untagged.TERMINAL_CONTROL, "\x1b[?2004l", nl=False)
+        output.raw(Untagged.TERMINAL_CONTROL, _PASTE_DISABLE, nl=False)
         termios.tcsetattr(descriptor, termios.TCSADRAIN, saved)
 
 
