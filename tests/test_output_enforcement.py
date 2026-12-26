@@ -67,6 +67,10 @@ INHERITED_TERMINAL_ALLOWLIST = {
         "not the terminal: the detached control bridge writes startup stderr to an unlinked temporary "
         "file (a pipe would risk SIGPIPE after ready) so readiness failures report a sanitized hint"
     ),
+    ("codex_publisher.py", "attach"): (
+        "not the terminal: the background policy gateway writes stderr to the launch log file or "
+        "DEVNULL, never the terminal"
+    ),
     ("host_env.py", "_run_login_probe_windows"): (
         "not the terminal: the login-shell probe writes to a temporary file (a pipe would hold the "
         "launch on a child the profile starts) and its stderr is discarded"

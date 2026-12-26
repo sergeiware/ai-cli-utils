@@ -466,19 +466,49 @@ def attach(
         _save_json(handoff, {"attached": False})
         return None
     socket_path = record["socketPath"]
-    try:
-        engine = subprocess.Popen(
-            ["codex", "-c", hook_config, *server_config, "app-server", "--listen", f"unix://{socket_path}"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env={**os.environ, ATTACHED_ENV: "1"},
+    from .codex_control import identity as _process_identity
+    from .codex_policy_gateway import gateway_command
+    from .launch_logging import LAUNCH_LOG_ENV
+    from .launch_permissions import codex_policy_gateway_enabled
+
+    use_gateway = codex_policy_gateway_enabled()
+    if use_gateway:
+        owner = _process_identity(os.getpid())
+        engine_cmd = gateway_command(
+            socket_path,
+            owner,
+            ["codex", "-c", hook_config, *server_config, "app-server", "--listen", "stdio://"],
         )
-    except OSError as exc:
-        _finish(settings, path, state)
-        _notice(path, state, f"the Codex app-server could not be started ({exc.strerror or exc})")
-        _save_json(handoff, {"attached": False})
-        return None
+    else:
+        _out.emit(
+            Tag.SESSION,
+            "notify",
+            "Codex policy gateway disabled by config ([codex] policy_gateway = false); starting app-server directly",
+            err=True,
+            terminal=False,
+        )
+        engine_cmd = ["codex", "-c", hook_config, *server_config, "app-server", "--listen", f"unix://{socket_path}"]
+
+    stderr_target: object = subprocess.DEVNULL
+    log_path = os.environ.get(LAUNCH_LOG_ENV, "").strip()
+    with contextlib.ExitStack() as stack:
+        if use_gateway and log_path:
+            with contextlib.suppress(OSError):
+                Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+                stderr_target = stack.enter_context(Path(log_path).open("ab"))
+        try:
+            engine = subprocess.Popen(
+                engine_cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr_target,  # type: ignore[arg-type]
+                env={**os.environ, ATTACHED_ENV: "1"},
+            )
+        except OSError as exc:
+            _finish(settings, path, state)
+            _notice(path, state, f"the Codex app-server could not be started ({exc.strerror or exc})")
+            _save_json(handoff, {"attached": False})
+            return None
     if not _socket_answers(socket_path, engine, settings.timeout_ms):
         result = PhaseResult("unavailable", f"the Codex app-server did not answer within {settings.timeout_ms} ms")
     else:
