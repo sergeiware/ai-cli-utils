@@ -33,6 +33,7 @@ from cc_worktree_replay import cc_relocation_on_exit, worktree_state_record
 from conftest import run_cli
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 
+from ai_cli import session_audit
 from ai_cli.cc_migrate import cc_project_dir
 from ai_cli.session_audit import (
     AGENT_WORKTREE,
@@ -249,6 +250,12 @@ def _no_real_worktrees(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def no_repo_above_tmp(tmp_path, monkeypatch):
+    real = session_audit._is_repo_root
+    monkeypatch.setattr(session_audit, "_is_repo_root", lambda path: path.is_relative_to(tmp_path) and real(path))
+
+
+@pytest.fixture
 def audit(fleet):
     """Call ``survey`` with this fleet's fake home and /proc pre-bound."""
 
@@ -342,6 +349,7 @@ def test_describe_given_a_moved_transcript_when_rendered_then_the_slug_mismatch_
     assert "slug-mismatch" in record.describe()
 
 
+@pytest.mark.usefixtures("no_repo_above_tmp")
 def test_slot_given_a_session_with_no_owning_repo_when_asked_then_none(fleet, audit, tmp_path):
     """AC-1: a repo-less session has no worktree slot to report."""
     loose = tmp_path / "loose" / "scratch"
@@ -352,6 +360,7 @@ def test_slot_given_a_session_with_no_owning_repo_when_asked_then_none(fleet, au
     assert "<none>" in record.describe()
 
 
+@pytest.mark.usefixtures("no_repo_above_tmp")
 def test_owning_repo_given_non_repository_git_marker_in_ancestor_when_mapped_then_unknown(tmp_path):
     shared_parent = tmp_path / "shared"
     (shared_parent / ".git").mkdir(parents=True)
@@ -397,6 +406,7 @@ def test_owning_repo_given_a_subdirectory_of_a_repo_when_mapped_then_repo_subdir
     assert (found, location) == (repo, REPO_SUBDIR)
 
 
+@pytest.mark.usefixtures("no_repo_above_tmp")
 def test_owning_repo_given_a_path_in_no_repo_when_mapped_then_unknown(tmp_path):
     """AC-2 / AC-10: a session outside any repo is reported, not crashed on."""
     loose = tmp_path / "not-a-repo" / "scratch"
@@ -773,6 +783,7 @@ def test_triage_given_a_transcript_with_no_recorded_cwd_when_triaged_then_skippe
     assert "no cwd" in reason
 
 
+@pytest.mark.usefixtures("no_repo_above_tmp")
 def test_triage_given_a_session_outside_any_repo_when_triaged_then_skipped(fleet, audit, tmp_path):
     """AC-4: nothing to adopt a repo-less session into."""
     loose = tmp_path / "loose" / "scratch"
