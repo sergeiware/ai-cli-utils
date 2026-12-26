@@ -313,7 +313,8 @@ class Launch:
 
     @property
     def phases(self) -> list[str]:
-        return [entry["phase"] for entry in self.publisher if "phase" in entry]
+        """The phases of attaching; ``launch`` belongs to a session that does not."""
+        return [entry["phase"] for entry in self.publisher if entry.get("phase") not in (None, "launch")]
 
     def requests(self, phase: str) -> list[dict]:
         return [entry["request"] for entry in self.publisher if entry.get("phase") == phase]
@@ -1040,6 +1041,7 @@ def test_given_begin_refused_with_exit_3_when_launching_then_no_app_server_start
     assert launch.requests("begin")[0]["paneId"] == "%42"
     assert launch.engines() == []
     assert launch.tui_args() == [TODAY]
+    assert [request["enginePid"] for request in launch.requests("launch")] == [launch.tuis()[0]["pid"]]
     assert launch.notices() == 1, launch.stderr
 
 
@@ -1279,6 +1281,58 @@ def test_given_a_publisher_configured_when_bare_launching_ai_cx_then_no_phase_is
 
     assert "--remote" not in command
     assert _phases(attach_env) == []
+
+
+@pytest.mark.parametrize("error", [OSError("state unavailable"), ValueError("invalid state")])
+def test_given_attach_error_when_launching_then_unattached_run_is_announced(monkeypatch, error):
+    """The launch boundary must announce even when attachment raises before returning."""
+    from ai_cli import codex_publisher, codex_session
+
+    monkeypatch.setenv(PUBLISHER_ENV, "123:launch-1")
+    with (
+        patch.object(codex_publisher, "attach", side_effect=error),
+        patch.object(codex_publisher, "announce_unattached") as announce,
+    ):
+        assert codex_session._publisher_attach(SESSION, HOOK_DECLARATION) is None
+    announce.assert_called_once_with()
+
+
+@pytest.mark.parametrize("error", [OSError("publisher unavailable"), ValueError("invalid config")])
+def test_given_announcement_error_when_launching_then_unattached_launch_continues(monkeypatch, error):
+    from ai_cli import codex_publisher, codex_session
+
+    monkeypatch.setenv(PUBLISHER_ENV, "123:launch-1")
+    with (
+        patch.object(codex_publisher, "attach", return_value=None),
+        patch.object(codex_publisher, "announce_unattached", side_effect=error),
+    ):
+        assert codex_session._publisher_attach(SESSION, HOOK_DECLARATION) is None
+
+
+@pytest.mark.parametrize("answer", [None, ["--remote", "unix:///tmp/fixture"]])
+def test_headless_launch_passes_mode_without_announcing_the_driver_as_codex(monkeypatch, answer):
+    from ai_cli import codex_publisher, codex_session
+
+    monkeypatch.setenv(PUBLISHER_ENV, "123:launch-1")
+    with (
+        patch.object(codex_publisher, "attach", return_value=answer) as attach,
+        patch.object(codex_publisher, "announce_unattached") as announce,
+    ):
+        assert codex_session._publisher_attach(SESSION, HOOK_DECLARATION, headless=True) == answer
+    assert attach.call_args.kwargs == {"headless": True}
+    announce.assert_not_called()
+
+
+def test_headless_attach_error_does_not_announce_the_thread_driver(monkeypatch):
+    from ai_cli import codex_publisher, codex_session
+
+    monkeypatch.setenv(PUBLISHER_ENV, "123:launch-1")
+    with (
+        patch.object(codex_publisher, "attach", side_effect=OSError("unavailable")),
+        patch.object(codex_publisher, "announce_unattached") as announce,
+    ):
+        assert codex_session._publisher_attach(SESSION, HOOK_DECLARATION, headless=True) is None
+    announce.assert_not_called()
 
 
 @pytest.mark.parametrize(
