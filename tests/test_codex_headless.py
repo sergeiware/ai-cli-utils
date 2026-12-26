@@ -256,7 +256,7 @@ def test_new_session_starts_a_named_thread_with_its_policy_and_confirms_the_exac
     session.shows("runs in the shared daemon")
 
     (started,) = daemon.sent("thread/start")
-    assert started["cwd"] == str(session.cwd)
+    assert started["cwd"] == str(session.cwd.resolve())
     assert (started["sandbox"], started["approvalPolicy"]) == ("danger-full-access", "never")
     assert started["model"] == "some-model"
     assert started["config"]["model_reasoning_effort"] == "low"
