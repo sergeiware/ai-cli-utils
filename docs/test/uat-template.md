@@ -1,4 +1,10 @@
-# UAT — [Feature Name]
+---
+title: "UAT — [Feature Name]"
+category: test
+tags: [uat-template]
+status: active
+source: template
+---
 
 > Date: YYYY-MM-DD
 > Status: Pending / Approved / Needs Changes
