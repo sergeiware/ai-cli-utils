@@ -260,6 +260,7 @@ class PolicyGatewaySession:
         self._owner_conn: GatewaySocket | None = None
         self._server_requests: set[int | str] = set()
         self._threads: dict[str, _BoundThread] = {}
+        self._remembered_policies: dict[str, tuple[dict[str, Any], Any]] = {}
         self._aux_readonly_threads: dict[str, dict[str, Any]] = {}
         self._last_owner_choice: tuple[dict[str, Any], Any] | None = None
         self._settings_notify_waiter: tuple[str, asyncio.Future[dict[str, Any]]] | None = None
@@ -419,6 +420,11 @@ class PolicyGatewaySession:
             last_readback=deepcopy(effective),
             policy=gateway_policy,
         )
+        if isinstance(effective.get("sandbox"), dict):
+            self._remembered_policies[thread_id] = (
+                _strip_thread_viz_root(effective["sandbox"], thread_id),
+                deepcopy(effective.get("approvalPolicy")),
+            )
         return effective
 
     async def _handle_primary_open(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -426,14 +432,19 @@ class PolicyGatewaySession:
         desired_sp_override: dict[str, Any] | None = None
         desired_ap_override: Any = None
         source_tid = params.get("threadId")
-        if method in {"thread/fork", "thread/resume"} and isinstance(source_tid, str) and source_tid in self._threads:
-            source_rb = self._threads[source_tid].last_readback
-            source_sp = source_rb.get("sandbox")
-            if isinstance(source_sp, dict):
-                desired_sp_override = (
-                    _strip_thread_viz_root(source_sp, source_tid) if method == "thread/fork" else deepcopy(source_sp)
-                )
-            desired_ap_override = deepcopy(source_rb.get("approvalPolicy"))
+        if method in {"thread/fork", "thread/resume"} and isinstance(source_tid, str):
+            if source_tid in self._threads:
+                source_rb = self._threads[source_tid].last_readback
+                source_sp = source_rb.get("sandbox")
+                if isinstance(source_sp, dict):
+                    desired_sp_override = (
+                        _strip_thread_viz_root(source_sp, source_tid)
+                        if method == "thread/fork"
+                        else deepcopy(source_sp)
+                    )
+                desired_ap_override = deepcopy(source_rb.get("approvalPolicy"))
+            elif source_tid in self._remembered_policies:
+                desired_sp_override, desired_ap_override = deepcopy(self._remembered_policies[source_tid])
         elif method == "thread/start" and self._last_owner_choice is not None:
             desired_sp_override, desired_ap_override = deepcopy(self._last_owner_choice)
 
@@ -609,10 +620,12 @@ class PolicyGatewaySession:
                 async with bound.admission:
                     _generation, reply = await bound.policy.update_settings(bound.policy.generation, params)
                     if "error" not in reply and isinstance(bound.last_readback.get("sandbox"), dict):
-                        self._last_owner_choice = (
+                        choice = (
                             _strip_thread_viz_root(bound.last_readback["sandbox"], bound.thread_id),
                             deepcopy(bound.last_readback.get("approvalPolicy")),
                         )
+                        self._remembered_policies[bound.thread_id] = choice
+                        self._last_owner_choice = deepcopy(choice)
             elif (
                 method == "turn/start"
                 and bound is not None
