@@ -13,24 +13,29 @@ import argparse
 import asyncio
 import contextlib
 import json
-import os
 import signal
 import sys
 import tomllib
 from collections.abc import Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import output as _out
 from .codex_control import live
 from .codex_engine_rpc import EngineRpc
-from .codex_gateway_dispatch import _OWNER_READS, BoundGatewayDispatcher
+from .codex_gateway_dispatch import (
+    _OBSERVER_THREAD_READS,
+    _OWNER_MUTATION_FIELDS,
+    _OWNER_READS,
+    _OWNER_THREAD_METHODS,
+    BoundGatewayDispatcher,
+)
 from .codex_gateway_ingress import GatewayIngress, GatewaySocket
 from .codex_gateway_policy import GatewayPolicy
-from .codex_policy_fence import PolicyFence, Readback
-from .codex_policy_readback import capture_policy_readback
+from .codex_policy_fence import PolicyFence, PolicyFenceError, Readback
+from .codex_policy_readback import capture_policy_readback, sandbox_matches
 from .output import Tag
 
 _READONLY_SANDBOX = {"type": "readOnly", "networkAccess": False}
@@ -145,43 +150,14 @@ def desired_sandbox_policy(policy: LaunchPolicy, config_result: dict[str, Any]) 
     return None
 
 
-def _is_codex_thread_viz_root(path_str: str, thread_id: str | None) -> bool:
-    if not thread_id:
-        return False
-    codex_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")).resolve()
-    viz_root = codex_home / "visualizations"
-    resolved = Path(path_str).resolve()
-    return resolved.name == thread_id and resolved.is_relative_to(viz_root)
-
-
-def _sandbox_matches(actual: object, desired: dict[str, Any], cwd: str | None, thread_id: str | None = None) -> bool:
-    if actual == desired:
-        return True
-    if not isinstance(actual, dict) or actual.get("type") != desired.get("type"):
-        return False
-    if desired.get("type") != "workspaceWrite":
-        return False
-    for key in ("networkAccess", "excludeTmpdirEnvVar", "excludeSlashTmp"):
-        if actual.get(key) != desired.get(key):
-            return False
-    actual_roots = actual.get("writableRoots")
-    desired_roots = desired.get("writableRoots")
-    if not isinstance(actual_roots, list) or not isinstance(desired_roots, list):
-        return False
-    cwd_set = {str(Path(cwd).resolve())} if isinstance(cwd, str) and cwd else set()
-    actual_set = {str(Path(r).resolve()) for r in actual_roots if isinstance(r, str)} | cwd_set
-    desired_set = {str(Path(r).resolve()) for r in desired_roots if isinstance(r, str)} | cwd_set
-    if desired_set - actual_set:
-        return False
-    extra = actual_set - desired_set
-    return all(_is_codex_thread_viz_root(root, thread_id) for root in extra)
+_sandbox_matches = sandbox_matches
 
 
 def _policy_matches(result: dict[str, Any], desired_sp: dict[str, Any] | None, desired_ap: str | None) -> bool:
     cwd = result.get("cwd") if isinstance(result.get("cwd"), str) else None
     thread = result.get("thread")
     thread_id = thread.get("id") if isinstance(thread, dict) and isinstance(thread.get("id"), str) else None
-    if desired_sp is not None and not _sandbox_matches(result.get("sandbox"), desired_sp, cwd, thread_id):
+    if desired_sp is not None and not sandbox_matches(result.get("sandbox"), desired_sp, cwd, thread_id):
         return False
     return not (desired_ap is not None and result.get("approvalPolicy") != desired_ap)
 
@@ -232,8 +208,18 @@ def gateway_command(socket_path: str, owner: dict[str, Any], engine_cmd: Sequenc
     ]
 
 
+@dataclass
+class _BoundThread:
+    thread_id: str
+    cwd: str | None
+    has_rollout: bool
+    last_readback: dict[str, Any]
+    policy: GatewayPolicy
+    admission: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
 class PolicyGatewaySession:
-    """Coordinate startup, policy binding, thread switches, and bound dispatch for one Codex session."""
+    """Coordinate startup, per-thread policy binding, and dispatch for one Codex session."""
 
     def __init__(
         self,
@@ -248,23 +234,23 @@ class PolicyGatewaySession:
         self._initialize_result = deepcopy(initialize_result)
         self._clients: dict[GatewaySocket, bool] = {}
         self._owner_conn: GatewaySocket | None = None
-        self._dispatcher: BoundGatewayDispatcher | None = None
-        self._gateway_policy: GatewayPolicy | None = None
-        self._thread_id: str | None = None
-        self._thread_cwd: str | None = None
-        self._has_rollout: bool = False
-        self._last_readback: dict[str, Any] | None = None
+        self._server_requests: set[int | str] = set()
+        self._threads: dict[str, _BoundThread] = {}
         self._aux_readonly_threads: dict[str, dict[str, Any]] = {}
         self._settings_notify_waiter: tuple[str, asyncio.Future[dict[str, Any]]] | None = None
         self._bind_lock = asyncio.Lock()
         self._outbound: set[asyncio.Task[None]] = set()
 
+    def _invalidate_all_threads(self, reason: str = "session owner disconnected; restart this session") -> None:
+        for bound in self._threads.values():
+            bound.policy.invalidate(reason)
+
     def disconnect(self, connection: GatewaySocket) -> None:
         self._clients.pop(connection, None)
         if connection is self._owner_conn:
             self._owner_conn = None
-        if self._dispatcher is not None:
-            self._dispatcher.disconnect(connection)
+            self._server_requests.clear()
+            self._invalidate_all_threads()
 
     def on_engine_message(self, message: dict[str, Any]) -> None:
         if message.get("method") == "thread/settings/updated" and isinstance(message.get("params"), dict):
@@ -274,18 +260,22 @@ class PolicyGatewaySession:
                 waiter = self._settings_notify_waiter
                 if waiter is not None and waiter[0] == notif_tid and not waiter[1].done():
                     waiter[1].set_result(deepcopy(state))
-                if (
-                    self._thread_id is not None
-                    and notif_tid == self._thread_id
-                    and isinstance(self._last_readback, dict)
-                ):
-                    self._last_readback = _apply_settings_notification(self._last_readback, state)
+                if isinstance(notif_tid, str) and notif_tid in self._threads:
+                    bound = self._threads[notif_tid]
+                    bound.last_readback = _apply_settings_notification(bound.last_readback, state)
 
-        if self._dispatcher is not None:
-            self._dispatcher.on_engine_message(message)
+        request_id = message.get("id")
+        if "method" not in message:
+            self._invalidate_all_threads("malformed engine message; restart this session")
             return
-
-        targets = (self._owner_conn,) if message.get("id") is not None and self._owner_conn else tuple(self._clients)
+        if request_id is not None:
+            if type(request_id) not in (str, int) or self._owner_conn is None or request_id in self._server_requests:
+                self._invalidate_all_threads("unroutable server request; restart this session")
+                return
+            self._server_requests.add(request_id)
+            targets: tuple[GatewaySocket, ...] = (self._owner_conn,)
+        else:
+            targets = tuple(self._clients)
 
         async def send(connection: GatewaySocket) -> None:
             try:
@@ -294,8 +284,6 @@ class PolicyGatewaySession:
                 connection.close()
 
         for connection in targets:
-            if connection is None:
-                continue
             task = asyncio.create_task(send(connection))
             self._outbound.add(task)
             task.add_done_callback(self._outbound.discard)
@@ -318,21 +306,20 @@ class PolicyGatewaySession:
             raise RuntimeError("config/read failed")
         return result
 
-    async def _readback(self) -> Readback:
-        assert self._thread_id is not None
-        resume = await self._engine.request("thread/resume", {"threadId": self._thread_id, "excludeTurns": True})
+    async def _readback_for(self, thread_id: str) -> Readback:
+        bound = self._threads.get(thread_id)
+        if bound is None:
+            raise RuntimeError("thread policy readback unavailable")
+        resume = await self._engine.request("thread/resume", {"threadId": thread_id, "excludeTurns": True})
         if "error" not in resume and isinstance(resume.get("result"), dict):
-            self._has_rollout = True
-            self._last_readback = deepcopy(resume["result"])
-        elif not self._has_rollout and _is_no_rollout_error(resume.get("error")) and self._last_readback is not None:
+            bound.has_rollout = True
+            bound.last_readback = deepcopy(resume["result"])
+        elif not bound.has_rollout and _is_no_rollout_error(resume.get("error")):
             pass
         else:
             raise RuntimeError(f"thread policy readback failed: {resume.get('error')}")
-        last = self._last_readback
-        if last is None:
-            raise RuntimeError("thread policy readback unavailable")
-        response = deepcopy(last)
-        config = await self._read_config(response.get("cwd") or self._thread_cwd)
+        response = deepcopy(bound.last_readback)
+        config = await self._read_config(response.get("cwd") or bound.cwd)
         return response, config, {}
 
     async def _enforce_and_bind(self, result: dict[str, Any], *, has_rollout: bool) -> dict[str, Any]:
@@ -387,28 +374,22 @@ class PolicyGatewaySession:
 
         readback = capture_policy_readback(effective, config, {})
         fence = PolicyFence(readback, lambda: live(self._owner))
-        gateway_policy = GatewayPolicy(self._engine, fence, self._readback)
-        dispatcher = BoundGatewayDispatcher(self._engine, gateway_policy, thread_id, self._initialize_result)
-        dispatcher._clients.update(self._clients)
-        dispatcher._owner = self._owner_conn
-
-        previous_policy = self._gateway_policy
-        self._thread_id = thread_id
-        self._thread_cwd = effective.get("cwd") if isinstance(effective.get("cwd"), str) else cwd
-        self._has_rollout = rollout_present
-        self._last_readback = deepcopy(effective)
-        self._gateway_policy = gateway_policy
-        self._dispatcher = dispatcher
-        if previous_policy is not None:
-            previous_policy.invalidate("session switched to another thread")
+        gateway_policy = GatewayPolicy(self._engine, fence, lambda tid=thread_id: self._readback_for(tid))
+        bound_cwd = effective.get("cwd") if isinstance(effective.get("cwd"), str) else cwd
+        self._threads[thread_id] = _BoundThread(
+            thread_id=thread_id,
+            cwd=bound_cwd,
+            has_rollout=rollout_present,
+            last_readback=deepcopy(effective),
+            policy=gateway_policy,
+        )
         return effective
 
     async def _handle_primary_open(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         forwarded = deepcopy(params)
         if self._policy.sandbox_mode is not None:
             forwarded["sandbox"] = self._policy.sandbox_mode
-            if method == "thread/start":
-                forwarded["permissions"] = None
+            forwarded["permissions"] = None
         if self._policy.approval_policy is not None:
             forwarded["approvalPolicy"] = self._policy.approval_policy
         reply = await self._engine.request(method, forwarded)
@@ -441,7 +422,10 @@ class PolicyGatewaySession:
         recorded = self._aux_readonly_threads.get(tid)
         if recorded is None:
             return False
-        if any(params.get(key) is not None for key in ("sandboxPolicy", "permissions", "runtimeWorkspaceRoots")):
+        if any(
+            params.get(key) is not None
+            for key in ("sandboxPolicy", "permissions", "runtimeWorkspaceRoots", "environments")
+        ):
             return False
         for key in ("approvalPolicy", "cwd"):
             requested = params.get(key)
@@ -449,62 +433,32 @@ class PolicyGatewaySession:
                 return False
         return True
 
+    def _permitted_read_or_queue(self, owner: bool, method: str, params: dict[str, Any]) -> bool:
+        tid = params.get("threadId")
+        if owner:
+            if method in _OWNER_READS:
+                return True
+            if method in _OWNER_ANY_THREAD_READS and isinstance(tid, str) and tid:
+                return True
+            if not isinstance(tid, str) or tid not in self._threads:
+                return False
+            fields = _OWNER_MUTATION_FIELDS.get(method)
+            return method in _OWNER_THREAD_METHODS and (fields is None or params.keys() <= fields)
+        if method == "thread/loaded/list":
+            return True
+        if method == "account/read":
+            return set(params) == {"refreshToken"} and params["refreshToken"] is False
+        if not isinstance(tid, str) or tid not in self._threads:
+            return False
+        if method in _OBSERVER_THREAD_READS:
+            return True
+        return (
+            method == "thread/queue/add" and self._owner_conn is not None and BoundGatewayDispatcher._wake_turn(params)
+        )
+
     async def __call__(self, owner: bool, message: dict[str, Any], connection: GatewaySocket) -> None:
         method = message.get("method")
         request_id = message.get("id")
-
-        if self._dispatcher is not None:
-            raw_params = message.get("params")
-            params = {} if raw_params is None else raw_params
-            if owner and isinstance(params, dict) and request_id is not None:
-                if method == "thread/start" and _is_auxiliary_readonly_start(params):
-                    try:
-                        reply = await self._handle_auxiliary_readonly_start(params)
-                    except Exception as exc:
-                        _out.emit(
-                            Tag.SESSION,
-                            "notify",
-                            f"codex-policy-gateway: auxiliary thread/start refused: {exc}",
-                            err=True,
-                        )
-                        await self._deny(connection, request_id, str(exc))
-                        return
-                    await self._reply(connection, request_id, reply)
-                    return
-                if (
-                    method == "turn/start"
-                    and isinstance(params.get("threadId"), str)
-                    and params["threadId"] in self._aux_readonly_threads
-                ):
-                    tid = params["threadId"]
-                    if not self._aux_turn_allowed(tid, params):
-                        detail = (
-                            "auxiliary read-only turn cannot change sandbox, permissions, approvalPolicy, cwd, or roots"
-                        )
-                        _out.emit(Tag.SESSION, "notify", f"codex-policy-gateway: {detail}", err=True)
-                        await self._deny(connection, request_id, detail)
-                        return
-                    reply = await self._engine.request(method, params)
-                    await self._reply(connection, request_id, reply)
-                    return
-                if method in {"thread/start", "thread/resume", "thread/fork"}:
-                    async with self._bind_lock:
-                        try:
-                            reply = await self._handle_primary_open(method, params)
-                        except Exception as exc:
-                            detail = f"cannot enforce launch policy on {method}: {exc}"
-                            _out.emit(Tag.SESSION, "notify", f"codex-policy-gateway: {detail}", err=True)
-                            await self._deny(connection, request_id, detail)
-                            return
-                    await self._reply(connection, request_id, reply)
-                    return
-                if method in _OWNER_ANY_THREAD_READS and params.get("threadId") != self._thread_id:
-                    reply = await self._engine.request(method, params)
-                    await self._reply(connection, request_id, reply)
-                    return
-            await self._dispatcher(owner, message, connection)
-            return
-
         if request_id is not None and type(request_id) not in (int, str):
             connection.close(code=1008, reason="invalid request id")
             return
@@ -522,6 +476,18 @@ class PolicyGatewaySession:
             return
         if method == "initialized" and request_id is None:
             return
+        if method is None:
+            if (
+                owner
+                and connection is self._owner_conn
+                and request_id in self._server_requests
+                and ("result" in message) != ("error" in message)
+            ):
+                self._server_requests.remove(request_id)
+                await self._engine.send(message)
+            else:
+                connection.close(code=1008, reason="unexpected response")
+            return
         if request_id is None or not isinstance(method, str):
             connection.close(code=1008, reason="invalid request")
             return
@@ -529,6 +495,37 @@ class PolicyGatewaySession:
         params = {} if raw_params is None else raw_params
         if not isinstance(params, dict):
             await self._deny(connection, request_id)
+            return
+
+        if owner and method == "thread/start" and _is_auxiliary_readonly_start(params):
+            try:
+                reply = await self._handle_auxiliary_readonly_start(params)
+            except Exception as exc:
+                _out.emit(
+                    Tag.SESSION,
+                    "notify",
+                    f"codex-policy-gateway: auxiliary thread/start refused: {exc}",
+                    err=True,
+                )
+                await self._deny(connection, request_id, str(exc))
+                return
+            await self._reply(connection, request_id, reply)
+            return
+
+        if (
+            owner
+            and method == "turn/start"
+            and isinstance(params.get("threadId"), str)
+            and params["threadId"] in self._aux_readonly_threads
+        ):
+            tid = params["threadId"]
+            if not self._aux_turn_allowed(tid, params):
+                detail = "auxiliary read-only turn cannot change sandbox, permissions, approvalPolicy, cwd, or roots"
+                _out.emit(Tag.SESSION, "notify", f"codex-policy-gateway: {detail}", err=True)
+                await self._deny(connection, request_id, detail)
+                return
+            reply = await self._engine.request(method, params)
+            await self._reply(connection, request_id, reply)
             return
 
         if owner and method in {"thread/start", "thread/resume", "thread/fork"}:
@@ -543,20 +540,45 @@ class PolicyGatewaySession:
             await self._reply(connection, request_id, reply)
             return
 
-        if owner and (method in _OWNER_READS or method in _OWNER_ANY_THREAD_READS):
-            reply = await self._engine.request(method, params)
-            await self._reply(connection, request_id, reply)
+        tid = params.get("threadId")
+        bound = self._threads.get(tid) if isinstance(tid, str) else None
+        try:
+            if method == "thread/settings/update" and owner and bound is not None:
+                async with bound.admission:
+                    _generation, reply = await bound.policy.update_settings(bound.policy.generation, params)
+            elif (
+                method == "turn/start"
+                and bound is not None
+                and (owner or (self._owner_conn is not None and BoundGatewayDispatcher._wake_turn(params)))
+            ):
+                async with bound.admission:
+                    reply = await bound.policy.start_turn(bound.policy.generation, params)
+            elif method == "thread/queue/start" and owner and bound is not None:
+                async with bound.admission:
+                    reply = await bound.policy.start_queued(bound.policy.generation, params)
+            elif self._permitted_read_or_queue(owner, method, params):
+                reply = await self._engine.request(method, params)
+                if owner and method == "thread/unsubscribe" and isinstance(tid, str) and "error" not in reply:
+                    self._threads.pop(tid, None)
+            else:
+                await self._deny(connection, request_id)
+                return
+        except PolicyFenceError as exc:
+            detail = (bound.policy.poison_reason if bound is not None else None) or str(exc) or "gateway request denied"
+            _out.emit(Tag.SESSION, "notify", f"codex-policy-gateway: {method} refused: {detail}", err=True)
+            await self._deny(connection, request_id, detail)
             return
-
-        if not owner and (
-            method == "thread/loaded/list"
-            or (method == "account/read" and set(params) == {"refreshToken"} and params["refreshToken"] is False)
-        ):
-            reply = await self._engine.request(method, params)
-            await self._reply(connection, request_id, reply)
+        except Exception as exc:
+            detail = (bound.policy.poison_reason if bound is not None else None) or "gateway request denied"
+            _out.emit(
+                Tag.SESSION,
+                "notify",
+                f"codex-policy-gateway: {method} failed ({type(exc).__name__}): {detail}",
+                err=True,
+            )
+            await self._deny(connection, request_id, detail)
             return
-
-        await self._deny(connection, request_id)
+        await self._reply(connection, request_id, reply)
 
 
 async def run_gateway(socket_path: Path, owner: dict[str, Any], engine_cmd: Sequence[str]) -> int:
@@ -595,6 +617,12 @@ async def run_gateway(socket_path: Path, owner: dict[str, Any], engine_cmd: Sequ
         )
         init_result = init_reply.get("result")
         if "error" in init_reply or not isinstance(init_result, dict):
+            _out.emit(
+                Tag.SESSION,
+                "notify",
+                f"codex-policy-gateway: engine initialize failed: {init_reply.get('error') or init_reply}",
+                err=True,
+            )
             return 1
         await engine.send({"method": "initialized"})
         session = PolicyGatewaySession(engine, owner, policy, init_result)

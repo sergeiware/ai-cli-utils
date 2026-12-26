@@ -367,3 +367,334 @@ def test_given_cwd_dedup_and_thread_visualization_root_when_matching_sandbox_the
         "/workspace",
         "thread-123",
     )
+
+
+def test_given_late_observer_and_reconnecting_owner_when_threads_switch_then_clients_survive(tmp_path):
+    async def exercise():
+        ws_sandbox = {
+            "type": "workspaceWrite",
+            "writableRoots": ["/allowed"],
+            "networkAccess": False,
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
+        }
+        threads: dict[str, dict] = {}
+        counter = [0]
+
+        async def engine_server(reader, writer):
+            while raw := await reader.readline():
+                msg = json.loads(raw)
+                method = msg["method"]
+                params = msg.get("params") or {}
+                if method == "config/read":
+                    res = _base_config()
+                elif method in {"thread/start", "thread/fork"}:
+                    counter[0] += 1
+                    tid = f"t{counter[0]}"
+                    threads[tid] = _thread_result(tid, ws_sandbox)
+                    res = deepcopy(threads[tid])
+                elif method == "thread/resume":
+                    res = deepcopy(threads[params["threadId"]])
+                else:
+                    res = {"ok": method}
+                writer.write(json.dumps({"id": msg["id"], "result": res}).encode() + b"\n")
+                await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+
+        backend = await asyncio.start_server(engine_server, "127.0.0.1", 0)
+        reader, writer = await asyncio.open_connection("127.0.0.1", backend.sockets[0].getsockname()[1])
+        rpc = EngineRpc(reader, writer, lambda _m: None)
+        policy = LaunchPolicy(
+            sandbox_mode="workspace-write",
+            approval_policy="on-request",
+            writable_roots=("/allowed",),
+            network_access=False,
+            exclude_tmpdir_env_var=True,
+            exclude_slash_tmp=True,
+        )
+        session = PolicyGatewaySession(rpc, identity(os.getpid()), policy, {"userAgent": "test"})
+
+        class FakeConn:
+            def __init__(self):
+                self.out: list[dict] = []
+                self.closed = None
+
+            async def write_message(self, message):
+                self.out.append(message)
+
+            def close(self, code=None, reason=None):
+                self.closed = (code, reason)
+
+        async def call(conn, owner, rid, method, params):
+            start = len(conn.out)
+            await session(owner, {"id": rid, "method": method, "params": params}, conn)
+            assert conn.closed is None, conn.closed
+            return conn.out[start:][-1]
+
+        owner1 = FakeConn()
+        observer = FakeConn()
+        try:
+            assert "result" in await call(owner1, True, 1, "initialize", {})
+            assert "result" in await call(owner1, True, 2, "thread/start", {})
+            assert "result" in await call(observer, False, 1, "initialize", {})
+            assert "result" in await call(observer, False, 2, "thread/read", {"threadId": "t1"})
+            assert "result" in await call(owner1, True, 3, "thread/start", {})
+            assert "result" in await call(observer, False, 3, "thread/read", {"threadId": "t2"})
+            assert "result" in await call(
+                observer,
+                False,
+                4,
+                "turn/start",
+                {"threadId": "t2", "input": [], "clientUserMessageId": "wake-1"},
+            )
+
+            session.disconnect(owner1)
+            owner2 = FakeConn()
+            assert "result" in await call(owner2, True, 1, "initialize", {})
+            assert "result" in await call(owner2, True, 2, "thread/resume", {"threadId": "t1"})
+            assert "result" in await call(owner2, True, 3, "turn/start", {"threadId": "t1", "input": []})
+        finally:
+            await rpc.close()
+            backend.close()
+            await backend.wait_closed()
+
+    asyncio.run(exercise())
+
+
+def test_given_forked_thread_and_pending_approval_when_returning_to_main_then_both_work(tmp_path):
+    async def exercise():
+        ws_sandbox = {
+            "type": "workspaceWrite",
+            "writableRoots": ["/allowed"],
+            "networkAccess": False,
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
+        }
+        threads: dict[str, dict] = {}
+        counter = [0]
+        seen_responses: list[dict] = []
+
+        async def engine_server(reader, writer):
+            while raw := await reader.readline():
+                msg = json.loads(raw)
+                if "method" not in msg:
+                    seen_responses.append(msg)
+                    continue
+                method = msg["method"]
+                params = msg.get("params") or {}
+                if method == "config/read":
+                    res = _base_config()
+                elif method in {"thread/start", "thread/fork"}:
+                    counter[0] += 1
+                    tid = f"t{counter[0]}"
+                    threads[tid] = _thread_result(tid, ws_sandbox)
+                    res = deepcopy(threads[tid])
+                elif method == "thread/resume":
+                    res = deepcopy(threads[params["threadId"]])
+                else:
+                    res = {"ok": method}
+                writer.write(json.dumps({"id": msg["id"], "result": res}).encode() + b"\n")
+                await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+
+        backend = await asyncio.start_server(engine_server, "127.0.0.1", 0)
+        reader, writer = await asyncio.open_connection("127.0.0.1", backend.sockets[0].getsockname()[1])
+        session_holder: list[PolicyGatewaySession] = []
+        rpc = EngineRpc(reader, writer, lambda m: session_holder[0].on_engine_message(m) if session_holder else None)
+        policy = LaunchPolicy(
+            sandbox_mode="workspace-write",
+            approval_policy="on-request",
+            writable_roots=("/allowed",),
+            network_access=False,
+            exclude_tmpdir_env_var=True,
+            exclude_slash_tmp=True,
+        )
+        session = PolicyGatewaySession(rpc, identity(os.getpid()), policy, {"userAgent": "test"})
+        session_holder.append(session)
+        sock_dir = tmp_path / "gw"
+        sock_dir.mkdir(mode=0o700)
+        sock = sock_dir / "gw.sock"
+        ingress = GatewayIngress(sock, identity(os.getpid()), session, on_disconnect=session.disconnect)
+        client = await _connect(sock)
+        try:
+
+            async def call(rid: int, method: str, params: dict):
+                await client.write_message({"id": rid, "method": method, "params": params})
+                return json.loads(await asyncio.wait_for(client.read_message(), 5))
+
+            await call(1, "initialize", {})
+            await client.write_message({"method": "initialized"})
+            assert (await call(2, "thread/start", {}))["result"]["thread"]["id"] == "t1"
+            session.on_engine_message(
+                {
+                    "id": "srv-approval-1",
+                    "method": "item/commandExecution/requestApproval",
+                    "params": {"threadId": "t1"},
+                }
+            )
+            approval_msg = json.loads(await asyncio.wait_for(client.read_message(), 5))
+            assert approval_msg["id"] == "srv-approval-1"
+
+            forked = await call(3, "thread/fork", {"threadId": "t1", "ephemeral": True})
+            assert forked["result"]["thread"]["id"] == "t2"
+
+            await client.write_message({"id": "srv-approval-1", "result": {"decision": "accept"}})
+            back_on_t1 = await call(4, "turn/start", {"threadId": "t1", "input": []})
+            assert "error" not in back_on_t1, back_on_t1
+            turn_on_t2 = await call(5, "turn/start", {"threadId": "t2", "input": []})
+            assert "error" not in turn_on_t2, turn_on_t2
+            assert any(
+                m.get("id") == "srv-approval-1" and m.get("result") == {"decision": "accept"} for m in seen_responses
+            )
+        finally:
+            client.close()
+            await ingress.close()
+            await rpc.close()
+            backend.close()
+            await backend.wait_closed()
+
+    asyncio.run(exercise())
+
+
+def test_given_owner_sandbox_update_with_server_viz_root_when_followed_by_turn_then_succeeds(tmp_path, monkeypatch):
+    codex_home = tmp_path / "codex-home"
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    viz_root = str(codex_home / "visualizations" / "2026" / "12" / "26" / "t1")
+
+    async def exercise():
+        ws_sandbox = {
+            "type": "workspaceWrite",
+            "writableRoots": ["/allowed"],
+            "networkAccess": False,
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
+        }
+        state = {"t1": _thread_result("t1", ws_sandbox)}
+
+        async def engine_server(reader, writer):
+            while raw := await reader.readline():
+                msg = json.loads(raw)
+                method = msg["method"]
+                params = msg.get("params") or {}
+                if method == "config/read":
+                    res = _base_config()
+                elif method in {"thread/start", "thread/resume"}:
+                    res = deepcopy(state["t1"])
+                elif method == "thread/settings/update":
+                    sb = deepcopy(params["sandboxPolicy"])
+                    sb["writableRoots"] = [viz_root, *sb["writableRoots"]]
+                    state["t1"]["sandbox"] = sb
+                    res = {}
+                else:
+                    res = {"ok": method}
+                writer.write(json.dumps({"id": msg["id"], "result": res}).encode() + b"\n")
+                await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+
+        backend = await asyncio.start_server(engine_server, "127.0.0.1", 0)
+        reader, writer = await asyncio.open_connection("127.0.0.1", backend.sockets[0].getsockname()[1])
+        rpc = EngineRpc(reader, writer, lambda _m: None)
+        policy = LaunchPolicy(
+            sandbox_mode="workspace-write",
+            approval_policy="on-request",
+            writable_roots=("/allowed",),
+            network_access=False,
+            exclude_tmpdir_env_var=True,
+            exclude_slash_tmp=True,
+        )
+        session = PolicyGatewaySession(rpc, identity(os.getpid()), policy, {"userAgent": "test"})
+        sock_dir = tmp_path / "gw"
+        sock_dir.mkdir(mode=0o700)
+        sock = sock_dir / "gw.sock"
+        ingress = GatewayIngress(sock, identity(os.getpid()), session, on_disconnect=session.disconnect)
+        client = await _connect(sock)
+        try:
+
+            async def call(rid: int, method: str, params: dict):
+                await client.write_message({"id": rid, "method": method, "params": params})
+                return json.loads(await asyncio.wait_for(client.read_message(), 5))
+
+            await call(1, "initialize", {})
+            await client.write_message({"method": "initialized"})
+            await call(2, "thread/start", {})
+            updated = await call(
+                3,
+                "thread/settings/update",
+                {"threadId": "t1", "sandboxPolicy": {**ws_sandbox, "networkAccess": True}},
+            )
+            assert "error" not in updated, updated
+            later = await call(4, "turn/start", {"threadId": "t1", "input": []})
+            assert "error" not in later, later
+        finally:
+            client.close()
+            await ingress.close()
+            await rpc.close()
+            backend.close()
+            await backend.wait_closed()
+
+    asyncio.run(exercise())
+
+
+def test_given_turn_or_settings_or_aux_with_mismatched_environments_then_refused(tmp_path):
+    async def exercise():
+        ro = {"type": "readOnly", "networkAccess": False}
+
+        async def engine_server(reader, writer):
+            while raw := await reader.readline():
+                msg = json.loads(raw)
+                method = msg["method"]
+                params = msg.get("params") or {}
+                if method == "config/read":
+                    res = _base_config("read-only")
+                elif method == "thread/start":
+                    tid = "aux-1" if params.get("permissions") == ":read-only" else "main-1"
+                    res = _thread_result(tid, ro)
+                elif method == "thread/resume":
+                    res = _thread_result("main-1", ro)
+                else:
+                    res = {"ok": method}
+                writer.write(json.dumps({"id": msg["id"], "result": res}).encode() + b"\n")
+                await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+
+        backend = await asyncio.start_server(engine_server, "127.0.0.1", 0)
+        reader, writer = await asyncio.open_connection("127.0.0.1", backend.sockets[0].getsockname()[1])
+        rpc = EngineRpc(reader, writer, lambda _m: None)
+        session = PolicyGatewaySession(
+            rpc, identity(os.getpid()), LaunchPolicy(sandbox_mode="read-only"), {"userAgent": "test"}
+        )
+        sock_dir = tmp_path / "gw"
+        sock_dir.mkdir(mode=0o700)
+        sock = sock_dir / "gw.sock"
+        ingress = GatewayIngress(sock, identity(os.getpid()), session, on_disconnect=session.disconnect)
+        client = await _connect(sock)
+        try:
+
+            async def call(rid: int, method: str, params: dict):
+                await client.write_message({"id": rid, "method": method, "params": params})
+                return json.loads(await asyncio.wait_for(client.read_message(), 5))
+
+            await call(1, "initialize", {})
+            await client.write_message({"method": "initialized"})
+            await call(2, "thread/start", {})
+            await call(3, "thread/start", {"permissions": ":read-only"})
+
+            bad_env = [{"environmentId": "local", "cwd": "/", "runtimeWorkspaceRoots": ["/"]}]
+            good_env = [{"environmentId": "local", "cwd": "/workspace", "runtimeWorkspaceRoots": []}]
+            assert "error" in await call(4, "turn/start", {"threadId": "main-1", "input": [], "environments": bad_env})
+            assert "error" in await call(5, "thread/settings/update", {"threadId": "main-1", "environments": bad_env})
+            assert "error" in await call(6, "turn/start", {"threadId": "aux-1", "input": [], "environments": good_env})
+            ok_turn = await call(7, "turn/start", {"threadId": "main-1", "input": [], "environments": good_env})
+            assert "error" not in ok_turn, ok_turn
+        finally:
+            client.close()
+            await ingress.close()
+            await rpc.close()
+            backend.close()
+            await backend.wait_closed()
+
+    asyncio.run(exercise())

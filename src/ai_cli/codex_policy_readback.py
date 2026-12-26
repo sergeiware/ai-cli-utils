@@ -8,6 +8,7 @@ the supplied thread overrides reflect what the server applied.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -86,6 +87,62 @@ def _valid_approval(value: object) -> bool:
     required = {"mcp_elicitations", "rules", "sandbox_approval"}
     allowed = required | {"request_permissions", "skill_approval"}
     return required <= granular.keys() <= allowed and all(type(v) is bool for v in granular.values())
+
+
+def _is_codex_thread_viz_root(path_str: str, thread_id: str | None) -> bool:
+    if not thread_id:
+        return False
+    codex_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")).resolve()
+    viz_root = codex_home / "visualizations"
+    resolved = Path(path_str).resolve()
+    return resolved.name == thread_id and resolved.is_relative_to(viz_root)
+
+
+def sandbox_matches(actual: object, desired: dict[str, Any], cwd: str | None, thread_id: str | None = None) -> bool:
+    """Compare an actual server sandbox policy against a desired one.
+
+    For ``workspaceWrite``, normalizes ``cwd`` deduplication and allows Codex's own
+    per-thread visualization directory under ``$CODEX_HOME/visualizations/.../<thread_id>``.
+    """
+    if actual == desired:
+        return True
+    if not isinstance(actual, dict) or actual.get("type") != desired.get("type"):
+        return False
+    if desired.get("type") != "workspaceWrite":
+        return False
+    for key in ("networkAccess", "excludeTmpdirEnvVar", "excludeSlashTmp"):
+        if actual.get(key) != desired.get(key):
+            return False
+    actual_roots = actual.get("writableRoots")
+    desired_roots = desired.get("writableRoots")
+    if not isinstance(actual_roots, list) or not isinstance(desired_roots, list):
+        return False
+    cwd_set = {str(Path(cwd).resolve())} if isinstance(cwd, str) and cwd else set()
+    actual_set = {str(Path(r).resolve()) for r in actual_roots if isinstance(r, str)} | cwd_set
+    desired_set = {str(Path(r).resolve()) for r in desired_roots if isinstance(r, str)} | cwd_set
+    if desired_set - actual_set:
+        return False
+    extra = actual_set - desired_set
+    return all(_is_codex_thread_viz_root(root, thread_id) for root in extra)
+
+
+def _environments_match(environments: object, expected_cwd: str, expected_roots: list[str]) -> bool:
+    if environments is None:
+        return True
+    if not isinstance(environments, list) or len(environments) != 1:
+        return False
+    env = environments[0]
+    if not isinstance(env, dict) or not env.keys() <= {"environmentId", "cwd", "runtimeWorkspaceRoots"}:
+        return False
+    env_id = env.get("environmentId")
+    if not isinstance(env_id, str) or not env_id:
+        return False
+    if env.get("cwd") != expected_cwd:
+        return False
+    roots = env.get("runtimeWorkspaceRoots")
+    if roots is None:
+        return expected_roots in ([], [expected_cwd])
+    return isinstance(roots, list) and roots == expected_roots
 
 
 def _valid_sandbox(value: object) -> bool:
@@ -251,6 +308,10 @@ class PolicyReadback:
             return False
         if request.get("approvalPolicy") is not None and not _valid_approval(request["approvalPolicy"]):
             return False
+        req_cwd = request.get("cwd")
+        expected_cwd = req_cwd if isinstance(req_cwd, str) else str(baseline["cwd"])
+        if not _environments_match(request.get("environments"), expected_cwd, baseline["runtimeWorkspaceRoots"]):
+            return False
         reviewer = request.get("approvalsReviewer")
         return reviewer is None or reviewer in ("user", "auto_review", "guardian_subagent")
 
@@ -262,6 +323,8 @@ class PolicyReadback:
         if params.get("threadId") != baseline["thread"]:
             return False
         if any(params.get(key) is not None for key in ("sandboxPolicy", "runtimeWorkspaceRoots")):
+            return False
+        if not _environments_match(params.get("environments"), baseline["cwd"], baseline["runtimeWorkspaceRoots"]):
             return False
         requested_profile = params.get("permissions")
         if requested_profile is not None:
@@ -333,6 +396,10 @@ class PolicyReadback:
             expected = request.get(key) if request.get(key) is not None else baseline[key]
             if json.dumps(response[key], sort_keys=True) != json.dumps(expected, sort_keys=True):
                 raise PolicyReadbackError("settings response does not match request")
+        req_cwd = request.get("cwd")
+        expected_cwd = req_cwd if isinstance(req_cwd, str) else str(baseline["cwd"])
+        if not _environments_match(request.get("environments"), expected_cwd, baseline["runtimeWorkspaceRoots"]):
+            raise PolicyReadbackError("settings environments cannot be verified")
         selected = request.get("permissions")
         sandbox = request.get("sandboxPolicy")
         if selected is not None and sandbox is not None:
@@ -348,8 +415,8 @@ class PolicyReadback:
             if selected not in builtin_sandbox or response["sandbox"] != builtin_sandbox[selected]:
                 raise PolicyReadbackError("selected profile cannot be verified")
         elif sandbox is not None:
-            if response["activePermissionProfile"] is not None or json.dumps(sandbox, sort_keys=True) != json.dumps(
-                response["sandbox"], sort_keys=True
+            if response["activePermissionProfile"] is not None or not sandbox_matches(
+                response["sandbox"], sandbox, response["cwd"], baseline["thread"]
             ):
                 raise PolicyReadbackError("selected sandbox was not applied")
         elif (
