@@ -1,0 +1,1 @@
+- `ai find-names` and `ai list-names --pool` work on a fleet whose name registry is a git tree. Both used to refuse there. They show which names are held, by whom, and which are free; `-t free` finds the free ones. Status and verdict filters are refused on that store, because it keeps neither.

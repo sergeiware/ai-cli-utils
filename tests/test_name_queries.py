@@ -104,6 +104,49 @@ def test_given_filters_when_names_are_found_then_only_names_matching_all_of_them
     assert {entry["name"] for entry in _last_json(cli("find-names", "-s", "rejected", "-j"))} == {"hugo"}
 
 
+def test_given_held_and_free_names_when_searched_by_holder_or_state_then_every_store_answers_the_same(fleet):
+    reg.reserve_hand_chosen(fleet.registry, "cleo", _slot(), add=False, via="x", added_by="t", words=frozenset())
+    reg.reserve_hand_chosen(
+        fleet.registry, "dora", _slot(OTHER_HOST), add=False, via="x", added_by="t", words=frozenset()
+    )
+
+    def names(*args: str) -> set[str]:
+        return {entry["name"] for entry in _last_json(cli("find-names", *args, "-j"))}
+
+    everything = names()
+
+    assert {"cleo", "dora", "hugo"} < everything
+    assert names("-m", HOST) == {"cleo"}
+    assert names("-t", "active") == {"cleo", "dora"}
+    assert names("-t", "free") == everything - {"cleo", "dora"}
+    assert names("-t", "free", "-m", HOST) == set()
+    text = cli("find-names", "-t", "active").output
+    assert f"session active on {OTHER_HOST}" in text
+
+
+@pytest.mark.registry_backends("git")
+def test_given_the_git_tree_when_the_pool_is_listed_then_each_name_shows_its_holder_and_no_status(fleet):
+    reg.reserve_hand_chosen(fleet.registry, "cleo", _slot(), add=False, via="x", added_by="t", words=frozenset())
+
+    pool = {entry["name"]: entry for entry in _last_json(cli("list-names", "--pool", "-j"))}
+    text = cli("list-names", "--pool").output
+
+    assert pool["cleo"]["held_by"].endswith(f"@{HOST}") and pool["dora"]["held_by"] is None
+    assert {entry["status"] for entry in pool.values()} == {None}
+    assert f"{len(pool)} names: held 1, free {len(pool) - 1}" in text
+
+
+@pytest.mark.registry_backends("git")
+@pytest.mark.parametrize("asked", [("-s", "approved"), ("-k", "host"), ("-v", OTHER_HOST)])
+def test_given_the_git_tree_when_a_status_or_verdict_is_asked_for_then_it_refuses_rather_than_find_nothing(
+    fleet, asked
+):
+    result = cli("find-names", *asked)
+
+    assert result.exit_code == 2
+    assert "keeps no name status and no verdicts" in result.output
+
+
 @pytest.mark.registry_backends("dolt")
 def test_given_a_name_changed_over_time_when_its_history_is_asked_for_then_every_past_value_is_listed(fleet):
     reg.set_name_status(fleet.registry, ["milo"], "approved", actor="owner", recorded_by="t")

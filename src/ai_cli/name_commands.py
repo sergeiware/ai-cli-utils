@@ -960,9 +960,9 @@ def resolve_name_command(title: str, as_json: bool) -> None:
 @click.option(
     "-t",
     "--state",
-    type=click.Choice(("reserved", "active", "migration-incomplete", "cutover-quarantined")),
+    type=click.Choice((reg.FREE, "reserved", "active", "migration-incomplete", "cutover-quarantined")),
     default=None,
-    help="Hold state",
+    help="Hold state; free finds the names nobody holds",
 )
 @click.option(
     "-H", "--history", "history_of", default=None, metavar="NAME", help="Every past value of NAME (Dolt only)"
@@ -979,7 +979,7 @@ def find_names_command(
 ) -> None:
     registry = open_registry(read_only=True)
     try:
-        if isinstance(registry, reg.GitRegistry):
+        if history_of and isinstance(registry, reg.GitRegistry):
             registry = _fleet_database(registry, create=False) or registry
         if history_of:
             rows = registry.history(history_of.lower())
@@ -1012,14 +1012,18 @@ def find_names_command(
         verdicts = ", ".join(f"{v['verdict']} for {v['scope_kind']} {v['scope_value']}" for v in entry["verdicts"])
         hold = entry["hold"]
         held = f"{hold['kind']} {hold['state']} on {hold['machine']}" if hold else "free"
-        lines.append(f"{entry['name']:<6} {entry['status']:<11} {held:<36} {verdicts or '-'}")
+        lines.append(f"{entry['name']:<6} {entry['status'] or '-':<11} {held:<36} {verdicts or '-'}")
     _out.emit(Tag.NAMES, "list", "\n".join(lines) or "no name matches")
 
 
 def _list_pool(snapshot: reg.Snapshot, as_json: bool) -> None:
-    """Every name in the database with its general status and holder; exit 3 when status is unusable."""
+    """Every pool name with its general status and holder; exit 3 when a database's status is unusable.
+
+    The git-tree store keeps no status, so there each name's status is None.
+    """
+    rated = snapshot.statuses is not None
     try:
-        statuses = {name: snapshot.status_of(name) for name in sorted(snapshot.available)}
+        statuses = {name: snapshot.status_of(name) if rated else None for name in sorted(snapshot.available)}
     except reg.NameStatusError as exc:
         _out.error(Tag.NAMES, "list", str(exc))
         sys.exit(EXIT_UNREADABLE)
@@ -1029,8 +1033,12 @@ def _list_pool(snapshot: reg.Snapshot, as_json: bool) -> None:
         ]
         _out.raw(Untagged.JSON, json.dumps(entries, sort_keys=True))
         return
-    counts = ", ".join(f"{value} {list(statuses.values()).count(value)}" for value in reg.NAME_STATUSES)
-    lines = [f"{name:<6} {status:<11} {snapshot.holder(name) or '-'}" for name, status in statuses.items()]
+    if rated:
+        counts = ", ".join(f"{value} {list(statuses.values()).count(value)}" for value in reg.NAME_STATUSES)
+    else:
+        free = sum(1 for name in statuses if snapshot.holder(name) is None)
+        counts = f"held {len(statuses) - free}, free {free}"
+    lines = [f"{name:<6} {status or '-':<11} {snapshot.holder(name) or '-'}" for name, status in statuses.items()]
     _out.emit(Tag.NAMES, "list", "\n".join([*lines, f"{len(statuses)} names: {counts}"]))
 
 
@@ -1039,7 +1047,7 @@ def _list_pool(snapshot: reg.Snapshot, as_json: bool) -> None:
 )
 @click.option("-j", "--json", "as_json", is_flag=True, help="Print the rows as JSON")
 @click.option(
-    "-p", "--pool", is_flag=True, help="List every name in the database instead, with its general status and holder"
+    "-p", "--pool", is_flag=True, help="List every name in the pool instead, with its general status and holder"
 )
 def list_names_command(as_json: bool, pool: bool) -> None:
     from .session import _tmux_session_names
@@ -1057,9 +1065,6 @@ def list_names_command(as_json: bool, pool: bool) -> None:
             level=_out.Level.WARNING,
         )
     if pool:
-        if snapshot.statuses is None:
-            _out.error(Tag.NAMES, "list", "this registry keeps no name status; it arrives with the database registry")
-            sys.exit(EXIT_UNREADABLE)
         _list_pool(snapshot, as_json)
         return
     from .session_naming import machine_identity

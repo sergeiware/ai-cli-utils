@@ -669,7 +669,7 @@ Session names: find pool names by status, verdict scope, holder and hold state, 
 | `-k` | `--scope` | `[repo\|host\|session]` | Verdict scope kind |
 | `-v` | `--value` | `TEXT` | Verdict scope value |
 | `-m` | `--machine` | `TEXT` | The host holding the name |
-| `-t` | `--state` | `[reserved\|active\|migration-incomplete\|cutover-quarantined]` | Hold state |
+| `-t` | `--state` | `[free\|reserved\|active\|migration-incomplete\|cutover-quarantined]` | Hold state; free finds the names nobody holds |
 | `-H` | `--history` | `NAME` | Every past value of NAME (Dolt only) |
 | `-j` | `--json` |  | Print JSON |
 | `-h` | `--help` |  | Show this message and exit. |
@@ -944,7 +944,7 @@ Session names: list every held name with its title, host, client, kind and gener
 | Short | Long | Value | Description |
 |---|---|---|---|
 | `-j` | `--json` |  | Print the rows as JSON |
-| `-p` | `--pool` |  | List every name in the database instead, with its general status and holder |
+| `-p` | `--pool` |  | List every name in the pool instead, with its general status and holder |
 | `-h` | `--help` |  | Show this message and exit. |
 
 ## ai locate-session
