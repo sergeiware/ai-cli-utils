@@ -110,7 +110,18 @@ def test_given_ac_f3_model_window_when_context_checked_then_known_or_configured_
     assert restart.context_gate(rows, settings) is allowed
 
 
-@pytest.mark.parametrize("model", ["claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5"])
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-opus-5-5",
+        "claude-opus-5-6",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
+        "claude-haiku-5-5",
+    ],
+)
 @pytest.mark.parametrize(("tokens", "allowed"), [(40_000, True), (40_001, False)])
 def test_given_ac_f3_claude_5_model_when_context_checked_then_base_window_is_200k(model, tokens, allowed):
     rows = [
