@@ -9,14 +9,15 @@ settings updates through :class:`ai_cli.codex_gateway_policy.GatewayPolicy`.
 from __future__ import annotations
 
 import asyncio
-import sys
 from copy import deepcopy
 from typing import Any
 
+from . import output as _out
 from .codex_engine_rpc import EngineRpc
 from .codex_gateway_ingress import GatewaySocket
 from .codex_gateway_policy import GatewayPolicy
 from .codex_policy_fence import PolicyFenceError
+from .output import Tag
 
 _OBSERVER_THREAD_READS = frozenset({"thread/read", "thread/items/list", "thread/queue/list"})
 _OWNER_THREAD_METHODS = _OBSERVER_THREAD_READS | frozenset(
@@ -226,13 +227,16 @@ class BoundGatewayDispatcher:
                 return
         except PolicyFenceError as exc:
             detail = self._policy.poison_reason or str(exc) or "gateway request denied"
-            print(f"codex-policy-gateway: {method} refused: {detail}", file=sys.stderr, flush=True)
+            _out.emit(Tag.SESSION, "notify", f"codex-policy-gateway: {method} refused: {detail}", err=True)
             await self._deny(connection, request_id, detail)
             return
         except Exception as exc:
             detail = self._policy.poison_reason or "gateway request denied"
-            print(
-                f"codex-policy-gateway: {method} failed ({type(exc).__name__}): {detail}", file=sys.stderr, flush=True
+            _out.emit(
+                Tag.SESSION,
+                "notify",
+                f"codex-policy-gateway: {method} failed ({type(exc).__name__}): {detail}",
+                err=True,
             )
             await self._deny(connection, request_id, detail)
             return

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import output as _out
 from .codex_control import live
 from .codex_engine_rpc import EngineRpc
 from .codex_gateway_dispatch import _OWNER_READS, BoundGatewayDispatcher
@@ -30,6 +31,7 @@ from .codex_gateway_ingress import GatewayIngress, GatewaySocket
 from .codex_gateway_policy import GatewayPolicy
 from .codex_policy_fence import PolicyFence, Readback
 from .codex_policy_readback import capture_policy_readback
+from .output import Tag
 
 _READONLY_SANDBOX = {"type": "readOnly", "networkAccess": False}
 _OWNER_ANY_THREAD_READS = frozenset({"thread/read", "thread/turns/list", "thread/items/list"})
@@ -459,8 +461,11 @@ class PolicyGatewaySession:
                     try:
                         reply = await self._handle_auxiliary_readonly_start(params)
                     except Exception as exc:
-                        print(
-                            f"codex-policy-gateway: auxiliary thread/start refused: {exc}", file=sys.stderr, flush=True
+                        _out.emit(
+                            Tag.SESSION,
+                            "notify",
+                            f"codex-policy-gateway: auxiliary thread/start refused: {exc}",
+                            err=True,
                         )
                         await self._deny(connection, request_id, str(exc))
                         return
@@ -476,7 +481,7 @@ class PolicyGatewaySession:
                         detail = (
                             "auxiliary read-only turn cannot change sandbox, permissions, approvalPolicy, cwd, or roots"
                         )
-                        print(f"codex-policy-gateway: {detail}", file=sys.stderr, flush=True)
+                        _out.emit(Tag.SESSION, "notify", f"codex-policy-gateway: {detail}", err=True)
                         await self._deny(connection, request_id, detail)
                         return
                     reply = await self._engine.request(method, params)
@@ -488,7 +493,7 @@ class PolicyGatewaySession:
                             reply = await self._handle_primary_open(method, params)
                         except Exception as exc:
                             detail = f"cannot enforce launch policy on {method}: {exc}"
-                            print(f"codex-policy-gateway: {detail}", file=sys.stderr, flush=True)
+                            _out.emit(Tag.SESSION, "notify", f"codex-policy-gateway: {detail}", err=True)
                             await self._deny(connection, request_id, detail)
                             return
                     await self._reply(connection, request_id, reply)
@@ -532,7 +537,7 @@ class PolicyGatewaySession:
                     reply = await self._handle_primary_open(method, params)
                 except Exception as exc:
                     detail = f"cannot enforce launch policy on {method}: {exc}"
-                    print(f"codex-policy-gateway: {detail}", file=sys.stderr, flush=True)
+                    _out.emit(Tag.SESSION, "notify", f"codex-policy-gateway: {detail}", err=True)
                     await self._deny(connection, request_id, detail)
                     return
             await self._reply(connection, request_id, reply)
