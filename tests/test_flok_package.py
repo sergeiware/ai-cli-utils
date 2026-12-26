@@ -15,8 +15,8 @@ def test_given_pyproject_when_parsed_then_flok_package_and_cli_alias_are_declare
     project = data["project"]
 
     assert project["name"] == "flok-cli"
-    assert project["scripts"]["flok"] == "ai_cli.main:cli"
-    assert project["scripts"]["ai"] == "ai_cli.main:cli"
+    assert project["scripts"]["flok"] == "ai_cli._entry:main"
+    assert project["scripts"]["ai"] == "ai_cli._entry:main"
     assert project["urls"]["Repository"] == "https://github.com/sergeiware/flok"
 
 
