@@ -74,7 +74,9 @@ def test_given_a_closed_pull_request_when_its_workflow_runs_then_it_takes_over_t
     names = [yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["name"] for name in ci]
     cancel = closed["jobs"]["cancel"]
 
-    assert closed[True] == {"pull_request": {"types": ["closed"]}}
+    assert closed[True] == {"pull_request_target": {"types": ["closed"]}}
+    assert closed["permissions"] == {"contents": "read"}
+    assert [step for step in cancel["steps"] if "uses" in step] == []
     assert cancel["strategy"]["matrix"]["workflow"] == names
     assert cancel["concurrency"] == {
         "group": "${{ matrix.workflow }}-pr-${{ github.event.pull_request.number }}",
