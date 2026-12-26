@@ -47,7 +47,7 @@ def launched(monkeypatch, tmp_path):
         monkeypatch.setenv(name, "restored-after-test")
 
     def run(*, attach: list[str] | None, thread: str, extra: list[str] = (), sandbox: bool = False):
-        def fake_attach(slot, config, server_config=()):
+        def fake_attach(slot, config, server_config=(), *, headless=False):
             seen["server_config"] = list(server_config)
             return attach
 
