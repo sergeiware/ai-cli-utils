@@ -939,11 +939,28 @@ def _mcp_allowlist() -> list[dict]:
     """Consume installer-verified shapes; never derive trust from live children."""
     path = config.get_xdg_config_home() / "restart-session.d" / "mcp-servers.toml"
     try:
+        return retry.run(
+            "restart_mcp_allowlist",
+            lambda attempt: _read_mcp_allowlist(path, missing_ok=attempt.number == 1),
+            transient=lambda exc: isinstance(exc, Refusal),
+            sleep=time.sleep,
+        )
+    except retry.RetryExhaustedError as exc:
+        raise exc.last from exc.last.__cause__
+
+
+def _file_stamp(status: os.stat_result) -> tuple[int, int, int, int, int]:
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns
+
+
+def _read_mcp_allowlist(path: Path, *, missing_ok: bool) -> list[dict]:
+    try:
         with path.open("rb") as source:
+            opened = _file_stamp(os.fstat(source.fileno()))
             data = tomllib.load(source)
-    except FileNotFoundError:
-        return []
     except (OSError, ValueError) as exc:
+        if missing_ok and isinstance(exc, FileNotFoundError):
+            return []
         raise Refusal("background-work", "MCP allowlist unreadable; regenerate the allowlist") from exc
     if type(data.get("version")) is int and data["version"] == 1:
         raise Refusal(
@@ -955,6 +972,7 @@ def _mcp_allowlist() -> list[dict]:
             raise ValueError("invalid schema")
         identities = parse_identities(data["registration_identities"]) if "registration_identities" in data else None
         names = set()
+        verified = []
         for entry in data["servers"]:
             if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not entry["name"]:
                 raise ValueError("missing entry name")
@@ -996,16 +1014,19 @@ def _mcp_allowlist() -> list[dict]:
                 with identity.open("rb") as source:
                     before = os.fstat(source.fileno())
                     digest = hashlib.file_digest(source, "sha256").hexdigest()
-                    after = os.fstat(source.fileno())
-                if (
-                    before.st_size != stamp["size"]
-                    or digest != stamp["sha256"]
-                    or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
-                ):
+                if before.st_size != stamp["size"] or digest != stamp["sha256"]:
                     raise ValueError("stale identity stamp")
+                verified.append((name, identity, _file_stamp(before)))
             if Path(executable) not in paths:
                 raise ValueError("executable stamp missing")
             _validate_mcp_registration(entry, paths, identities)
+        for entry_name, identity, expected in verified:
+            name = entry_name
+            if _file_stamp(identity.lstat()) != expected:
+                raise ValueError("stale identity stamp")
+        name = path.name
+        if _file_stamp(path.stat()) != opened:
+            raise ValueError("allowlist changed during read")
         return data["servers"]
     except (OSError, ValueError, TypeError) as exc:
         raise Refusal(

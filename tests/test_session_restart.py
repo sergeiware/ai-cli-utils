@@ -1110,6 +1110,82 @@ def test_given_local_command_after_turn_when_restart_requested_then_only_complet
     assert world.signals == ([(101, signal.SIGTERM)] if extra is None and success == "started" else [])
 
 
+@pytest.mark.parametrize(("command", "success"), [(["-Y"], "ready"), (["-E", "-X"], "started")])
+@pytest.mark.parametrize("change", ["allowlist-recovers", "stamp-recovers", "stamp-stays-invalid", "stamp-replaced"])
+def test_given_mcp_file_change_when_restart_requested_then_only_current_valid_stamp_passes(
+    event_world, monkeypatch, command, success, change
+):
+    world = event_world
+    allowlist = config.get_xdg_config_home() / "restart-session.d" / "mcp-servers.toml"
+    allowlist.parent.mkdir(parents=True)
+    identity = (world.cwd / "tool").resolve()
+    valid = b"valid"
+    identity.write_bytes(valid)
+    world.children.append(
+        SimpleNamespace(
+            pid=501,
+            ppid=lambda: 101,
+            create_time=lambda: 1235,
+            cmdline=lambda: [str(identity)],
+            exe=lambda: str(identity),
+        )
+    )
+    certificate = (
+        "version = 2\n[[servers]]\nname = 'example-tool'\n"
+        f"executable = {json.dumps(str(identity))}\nargv = {json.dumps([str(identity)])}\n"
+        f"[[servers.identities]]\npath = {json.dumps(str(identity))}\nsize = {len(valid)}\n"
+        f"sha256 = '{hashlib.sha256(valid).hexdigest()}'\n"
+    ).encode()
+    allowlist.write_bytes(certificate)
+    target, restored = (allowlist, certificate) if change == "allowlist-recovers" else (identity, valid)
+    replacement = target.with_suffix(".new")
+    replacement.write_bytes(restored if change.endswith("recovers") else b"stale")
+    if change == "stamp-replaced":
+        open_path = Path.open
+
+        @contextlib.contextmanager
+        def replace_after_read(path, *args, **kwargs):
+            with open_path(path, *args, **kwargs) as source:
+                yield source
+            if replacement.exists():
+                with open_path(path, "rb") as current:
+                    assert current.read() == valid
+                replacement.replace(path)
+
+        def open_identity(path, mode="r", *args, **kwargs):
+            if path == target and mode == "rb" and replacement.exists():
+                return replace_after_read(path, mode, *args, **kwargs)
+            return open_path(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", open_identity)
+    else:
+        target.write_bytes(b"stale")
+
+    waits = []
+
+    def wait(delay):
+        assert not world.signals
+        waits.append(delay)
+        if change.endswith("recovers") and len(waits) == 1:
+            assert target.read_bytes() == b"stale"
+            replacement.replace(target)
+
+    monkeypatch.setattr(restart, "time", _ModuleView(time, sleep=wait))
+    code, report, _ = world.cli(*command, SESSION_ID)
+
+    if change.endswith("recovers"):
+        assert (code, report["reason"]) == (0, success)
+        assert len(waits) == 1
+        assert world.signals == ([(101, signal.SIGTERM)] if success == "started" else [])
+    elif success == "ready":
+        assert code == 1 and report["gates"]["background-descendants"] == "background-work"
+        assert len(waits) == 2 and not world.signals
+    else:
+        assert (code, report["reason"]) == (1, "background-work")
+        assert "identity invalid or unreadable; regenerate the allowlist" in report["detail"]
+        assert len(waits) == 2 and not world.signals
+
+
 @pytest.mark.parametrize(
     ("command", "keeps_growing"),
     [(["-E", "-X"], False), (["-E", "-X"], True), (["-Y"], True)],
