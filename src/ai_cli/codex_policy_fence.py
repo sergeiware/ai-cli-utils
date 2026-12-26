@@ -32,14 +32,26 @@ class PolicyFence:
         self._lock = asyncio.Lock()
         self._generation = 0
         self._valid = True
+        self._poison_reason: str | None = None
 
     @property
     def generation(self) -> int:
         return self._generation
 
-    def invalidate(self) -> None:
+    @property
+    def poison_reason(self) -> str | None:
+        return self._poison_reason
+
+    def invalidate(self, reason: str = "session owner disconnected; restart this session") -> None:
         """Revoke this owner; a new fence requires an independent attestation."""
         self._valid = False
+        if self._poison_reason is None:
+            self._poison_reason = reason
+
+    def _poison(self, reason: str) -> None:
+        self._valid = False
+        if self._poison_reason is None:
+            self._poison_reason = reason
 
     def _check_owner(self, generation: int) -> None:
         if not self._valid or type(generation) is not int or generation != self._generation:
@@ -47,19 +59,22 @@ class PolicyFence:
         try:
             live = self._owner_is_live()
         except Exception as exc:
-            self._valid = False
+            self._poison("owner proof unavailable; restart this session")
             raise PolicyFenceError("owner proof unavailable") from exc
         if live is not True:
-            self._valid = False
+            self._poison("owner proof unavailable; restart this session")
             raise PolicyFenceError("owner proof unavailable")
 
     async def _attest(self, read: Callable[[], Awaitable[Readback]]) -> Readback:
         try:
             response, config, overrides = await read()
             if not self._policy.matches(response, config, overrides):
+                self._poison("permission policy changed since launch; restart this session")
                 raise PolicyFenceError("effective policy changed")
-        except BaseException:
-            self._valid = False
+        except PolicyFenceError:
+            raise
+        except BaseException as exc:
+            self._poison(f"policy attestation failed ({exc}); restart this session")
             raise
         return response, config, overrides
 
@@ -102,7 +117,7 @@ class PolicyFence:
             try:
                 return await submit(admitted)
             except BaseException:
-                self._valid = False
+                self._poison("turn submission failed after attestation; restart this session")
                 raise
 
     async def owner_settings(
@@ -139,10 +154,14 @@ class PolicyFence:
                 }
                 updated = self._policy.after_settings(admitted, notification, config)
                 if not updated.matches(response, config, overrides):
-                    raise PolicyFenceError("updated policy could not be attested")
+                    msg = "updated policy could not be attested; restart this session"
+                    self._poison(msg)
+                    raise PolicyFenceError(msg)
                 self._check_owner(generation)
-            except BaseException:
-                self._valid = False
+            except PolicyFenceError:
+                raise
+            except BaseException as exc:
+                self._poison(f"settings update attestation failed ({exc}); restart this session")
                 raise
             self._policy = updated
             self._generation += 1

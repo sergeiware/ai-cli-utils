@@ -1,20 +1,22 @@
 """Route a bound thread's gateway requests through its policy admission gate.
 
-This is an incomplete, fail-closed protocol surface and is not wired into launch.
-The caller must bind a genuinely attested thread and exclusively own the engine.
-Fresh-thread setup, reconnect handoff, additional TUI methods and scoped profiles
-must be implemented before this dispatcher can replace the existing publisher.
+Wired into session launch through :mod:`ai_cli.codex_policy_gateway` and
+:mod:`ai_cli.codex_publisher`. Enforces fail-closed method allowlists separating
+the kernel-proved owner TUI from same-user observers while routing turns and
+settings updates through :class:`ai_cli.codex_gateway_policy.GatewayPolicy`.
 """
 
 from __future__ import annotations
 
 import asyncio
+import sys
 from copy import deepcopy
 from typing import Any
 
 from .codex_engine_rpc import EngineRpc
 from .codex_gateway_ingress import GatewaySocket
 from .codex_gateway_policy import GatewayPolicy
+from .codex_policy_fence import PolicyFenceError
 
 _OBSERVER_THREAD_READS = frozenset({"thread/read", "thread/items/list", "thread/queue/list"})
 _OWNER_THREAD_METHODS = _OBSERVER_THREAD_READS | frozenset(
@@ -26,6 +28,21 @@ _OWNER_THREAD_METHODS = _OBSERVER_THREAD_READS | frozenset(
         "thread/queue/delete",
         "thread/queue/reorder",
         "thread/readState/update",
+        "thread/compact/start",
+        "review/start",
+        "thread/shellCommand",
+        "thread/goal/set",
+        "thread/goal/get",
+        "thread/goal/clear",
+        "thread/unsubscribe",
+        "thread/backgroundTerminals/clean",
+        "thread/revert",
+        "thread/metadata/update",
+        "thread/attachment/add",
+        "thread/attachment/list",
+        "thread/attachment/remove",
+        "thread/attachmentOwner/list",
+        "thread/approveGuardianDeniedAction",
         "turn/interrupt",
         "turn/steer",
     }
@@ -39,19 +56,27 @@ _OWNER_READS = frozenset(
         "modelProvider/capabilities/read",
         "account/read",
         "account/rateLimits/read",
+        "account/usage/read",
+        "account/securitySetup/read",
+        "account/workspaceMessages/read",
         "account/bedrock/checkGovCloudRequirements",
         "hooks/list",
         "skills/list",
         "app/list",
         "app/installed",
+        "app/read",
         "plugin/list",
         "plugin/installed",
+        "plugin/read",
+        "plugin/skill/read",
         "mcpServerStatus/list",
         "collaborationMode/list",
         "experimentalFeature/list",
         "permissionProfile/list",
         "config/read",
         "configRequirements/read",
+        "fuzzyFileSearch",
+        "threadSection/list",
     }
 )
 _OWNER_MUTATION_FIELDS = {
@@ -61,6 +86,16 @@ _OWNER_MUTATION_FIELDS = {
     "thread/queue/delete": frozenset({"threadId", "queuedSubmissionId"}),
     "thread/queue/reorder": frozenset({"threadId", "queuedSubmissionIds"}),
     "thread/readState/update": frozenset({"threadId", "expectedRevision", "operation"}),
+    "thread/compact/start": frozenset({"threadId"}),
+    "review/start": frozenset({"threadId", "target", "delivery"}),
+    "thread/shellCommand": frozenset({"threadId", "command", "timeoutMs"}),
+    "thread/goal/set": frozenset({"threadId", "objective", "origin", "status", "tokenBudget"}),
+    "thread/goal/get": frozenset({"threadId"}),
+    "thread/goal/clear": frozenset({"threadId", "origin"}),
+    "thread/unsubscribe": frozenset({"threadId"}),
+    "thread/backgroundTerminals/clean": frozenset({"threadId"}),
+    "thread/revert": frozenset({"threadId", "beforeTurnId"}),
+    "thread/metadata/update": frozenset({"threadId", "gitInfo"}),
     "turn/interrupt": frozenset({"threadId", "turnId"}),
     "turn/steer": frozenset(
         {
@@ -95,8 +130,10 @@ class BoundGatewayDispatcher:
         response["id"] = request_id
         await connection.write_message(response)
 
-    async def _deny(self, connection: GatewaySocket, request_id: int | str) -> None:
-        await self._reply(connection, request_id, {"error": {"code": -32001, "message": "gateway request denied"}})
+    async def _deny(
+        self, connection: GatewaySocket, request_id: int | str, message: str = "gateway request denied"
+    ) -> None:
+        await self._reply(connection, request_id, {"error": {"code": -32001, "message": message}})
 
     def disconnect(self, connection: GatewaySocket) -> None:
         self._clients.pop(connection, None)
@@ -187,8 +224,17 @@ class BoundGatewayDispatcher:
             else:
                 await self._deny(connection, request_id)
                 return
-        except Exception:
-            await self._deny(connection, request_id)
+        except PolicyFenceError as exc:
+            detail = self._policy.poison_reason or str(exc) or "gateway request denied"
+            print(f"codex-policy-gateway: {method} refused: {detail}", file=sys.stderr, flush=True)
+            await self._deny(connection, request_id, detail)
+            return
+        except Exception as exc:
+            detail = self._policy.poison_reason or "gateway request denied"
+            print(
+                f"codex-policy-gateway: {method} failed ({type(exc).__name__}): {detail}", file=sys.stderr, flush=True
+            )
+            await self._deny(connection, request_id, detail)
             return
         await self._reply(connection, request_id, reply)
 

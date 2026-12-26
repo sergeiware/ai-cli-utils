@@ -614,6 +614,20 @@ def codex_workspace_config(worktree: Path, session_name: str | None) -> list[str
     return overrides
 
 
+def codex_policy_gateway_enabled(config: Mapping[str, object] | None = None) -> bool:
+    """Return whether the local Codex policy gateway is enabled for this host at launch.
+
+    Reads ``[codex.hosts.<host>] policy_gateway`` then ``[codex] policy_gateway``,
+    defaulting to ``True`` so a host can opt out immediately via config without code changes.
+    """
+    loaded = _config.load_config(read_only=True) if config is None else config
+    host = _host_id(loaded)
+    raw, src = _lookup_table_key(loaded, "codex", host, "policy_gateway")
+    if raw is _UNSET:
+        return True
+    return _validate_bool(raw, src)
+
+
 def remote_permission_args(
     *,
     engine: str,

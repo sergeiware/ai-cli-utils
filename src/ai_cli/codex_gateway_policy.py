@@ -26,8 +26,12 @@ class GatewayPolicy:
     def generation(self) -> int:
         return self._fence.generation
 
-    def invalidate(self) -> None:
-        self._fence.invalidate()
+    @property
+    def poison_reason(self) -> str | None:
+        return self._fence.poison_reason
+
+    def invalidate(self, reason: str = "session owner disconnected; restart this session") -> None:
+        self._fence.invalidate(reason)
 
     async def start_turn(self, generation: int, params: dict[str, Any]) -> dict[str, Any]:
         async def submit(admitted: dict[str, Any]) -> dict[str, Any]:

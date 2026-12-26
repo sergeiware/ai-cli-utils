@@ -430,6 +430,7 @@ def test_given_configured_sandbox_when_launching_then_only_scoped_roots_and_sess
             str(path.resolve()) for path in [worktree, *roots[: len(paths)]]
         }
         assert overrides["shell_environment_policy.set.AI_SESSION_NAME"] == "test-session"
+        assert overrides["shell_environment_policy.set.AGENT_WAKE_SESSION"] == "test-session"
         assert overrides["sandbox_workspace_write.exclude_tmpdir_env_var"] is True
         assert overrides["sandbox_workspace_write.exclude_slash_tmp"] is True
 
@@ -443,3 +444,17 @@ def test_given_broad_configured_root_when_launching_bare_then_refuses(monkeypatc
 
     with pytest.raises(launch_permissions.LaunchPermissionError, match="must exclude home and its ancestors"):
         _bare_engine_command("cx", "test-session", tmp_path, None, "-s", [], sandbox=True)
+
+
+def test_given_per_host_policy_gateway_switch_when_resolved_then_host_overrides_global():
+    cfg = {
+        "machine": {"host_id": "box-a"},
+        "codex": {"policy_gateway": True, "hosts": {"box-a": {"policy_gateway": False}}},
+    }
+    assert launch_permissions.codex_policy_gateway_enabled(cfg) is False
+    cfg_other = {
+        "machine": {"host_id": "box-b"},
+        "codex": {"policy_gateway": True, "hosts": {"box-a": {"policy_gateway": False}}},
+    }
+    assert launch_permissions.codex_policy_gateway_enabled(cfg_other) is True
+    assert launch_permissions.codex_policy_gateway_enabled({"machine": {"host_id": "box-b"}}) is True

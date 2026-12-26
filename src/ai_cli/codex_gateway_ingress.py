@@ -1,8 +1,9 @@
 """Unix WebSocket ingress for a private Codex policy gateway.
 
-This module authenticates peer processes but does not authorize RPC methods. The
-dispatcher must enforce policy admission and must not infer that a same-user
-observer is the owner. It is not wired into session launch yet.
+This module authenticates peer processes via kernel credentials and is wired into
+session launch through :mod:`ai_cli.codex_policy_gateway` and
+:mod:`ai_cli.codex_publisher`. Authorization of individual RPC methods belongs to
+the dispatcher, which distinguishes the owner TUI from same-user observers.
 """
 
 from __future__ import annotations

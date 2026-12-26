@@ -3,7 +3,8 @@
 The launcher spawns this process as the trampoline's direct child so the gateway's Unix
 socket authenticates the exec'd TUI as the kernel-proved owner while observers (such as a
 notification publisher) connect with restricted read/wake privileges. Both fresh threads
-and resumed threads are pinned to the launcher's selected sandbox and approval policy.
+and resumed or forked threads are pinned to the launcher's selected sandbox and approval
+policy.
 """
 
 from __future__ import annotations
@@ -28,6 +29,10 @@ from .codex_gateway_ingress import GatewayIngress, GatewaySocket
 from .codex_gateway_policy import GatewayPolicy
 from .codex_policy_fence import PolicyFence, Readback
 from .codex_policy_readback import capture_policy_readback
+
+_READONLY_SANDBOX = {"type": "readOnly", "networkAccess": False}
+_OWNER_ANY_THREAD_READS = frozenset({"thread/read", "thread/turns/list", "thread/items/list"})
+_SETTINGS_NOTIFY_TIMEOUT_SECONDS = 5.0
 
 
 @dataclass(frozen=True)
@@ -108,7 +113,7 @@ def desired_sandbox_policy(policy: LaunchPolicy, config_result: dict[str, Any]) 
     if policy.sandbox_mode == "danger-full-access":
         return {"type": "dangerFullAccess"}
     if policy.sandbox_mode == "read-only":
-        return {"type": "readOnly", "networkAccess": False}
+        return dict(_READONLY_SANDBOX)
     if policy.sandbox_mode == "workspace-write":
         cfg = config_result.get("config") if isinstance(config_result, dict) else None
         sww = cfg.get("sandbox_workspace_write") if isinstance(cfg, dict) else None
@@ -143,8 +148,35 @@ def _policy_matches(result: dict[str, Any], desired_sp: dict[str, Any] | None, d
     return not (desired_ap is not None and result.get("approvalPolicy") != desired_ap)
 
 
+def _is_no_rollout_error(error: object) -> bool:
+    if not isinstance(error, dict):
+        return False
+    msg = str(error.get("message", "")).lower()
+    return "no rollout" in msg or "rollout not found" in msg
+
+
 def _is_auxiliary_readonly_start(params: dict[str, Any]) -> bool:
     return params.get("permissions") == ":read-only"
+
+
+def _apply_settings_notification(base: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    updated = deepcopy(base)
+    if "cwd" in state:
+        updated["cwd"] = state["cwd"]
+    if "approvalPolicy" in state:
+        updated["approvalPolicy"] = state["approvalPolicy"]
+    if "approvalsReviewer" in state:
+        updated["approvalsReviewer"] = state["approvalsReviewer"]
+    if "sandboxPolicy" in state:
+        updated["sandbox"] = state["sandboxPolicy"]
+    if "activePermissionProfile" in state:
+        updated["activePermissionProfile"] = state["activePermissionProfile"]
+    environments = state.get("environments")
+    if isinstance(environments, list) and len(environments) == 1 and isinstance(environments[0], dict):
+        roots = environments[0].get("runtimeWorkspaceRoots")
+        if isinstance(roots, list):
+            updated["runtimeWorkspaceRoots"] = deepcopy(roots)
+    return updated
 
 
 def gateway_command(socket_path: str, owner: dict[str, Any], engine_cmd: Sequence[str]) -> list[str]:
@@ -163,7 +195,7 @@ def gateway_command(socket_path: str, owner: dict[str, Any], engine_cmd: Sequenc
 
 
 class PolicyGatewaySession:
-    """Coordinate startup, policy binding, and bound dispatch for one Codex session."""
+    """Coordinate startup, policy binding, thread switches, and bound dispatch for one Codex session."""
 
     def __init__(
         self,
@@ -179,10 +211,13 @@ class PolicyGatewaySession:
         self._clients: dict[GatewaySocket, bool] = {}
         self._owner_conn: GatewaySocket | None = None
         self._dispatcher: BoundGatewayDispatcher | None = None
+        self._gateway_policy: GatewayPolicy | None = None
         self._thread_id: str | None = None
         self._thread_cwd: str | None = None
+        self._has_rollout: bool = False
         self._last_readback: dict[str, Any] | None = None
-        self._aux_readonly_threads: set[str] = set()
+        self._aux_readonly_threads: dict[str, dict[str, Any]] = {}
+        self._settings_notify_waiter: tuple[str, asyncio.Future[dict[str, Any]]] | None = None
         self._bind_lock = asyncio.Lock()
         self._outbound: set[asyncio.Task[None]] = set()
 
@@ -194,27 +229,19 @@ class PolicyGatewaySession:
             self._dispatcher.disconnect(connection)
 
     def on_engine_message(self, message: dict[str, Any]) -> None:
-        if (
-            message.get("method") == "thread/settings/updated"
-            and self._thread_id is not None
-            and isinstance(message.get("params"), dict)
-            and message["params"].get("threadId") == self._thread_id
-            and isinstance(self._last_readback, dict)
-        ):
+        if message.get("method") == "thread/settings/updated" and isinstance(message.get("params"), dict):
+            notif_tid = message["params"].get("threadId")
             state = message["params"].get("threadSettings")
             if isinstance(state, dict):
-                updated = deepcopy(self._last_readback)
-                if "cwd" in state:
-                    updated["cwd"] = state["cwd"]
-                if "approvalPolicy" in state:
-                    updated["approvalPolicy"] = state["approvalPolicy"]
-                if "approvalsReviewer" in state:
-                    updated["approvalsReviewer"] = state["approvalsReviewer"]
-                if "sandboxPolicy" in state:
-                    updated["sandbox"] = state["sandboxPolicy"]
-                if "activePermissionProfile" in state:
-                    updated["activePermissionProfile"] = state["activePermissionProfile"]
-                self._last_readback = updated
+                waiter = self._settings_notify_waiter
+                if waiter is not None and waiter[0] == notif_tid and not waiter[1].done():
+                    waiter[1].set_result(deepcopy(state))
+                if (
+                    self._thread_id is not None
+                    and notif_tid == self._thread_id
+                    and isinstance(self._last_readback, dict)
+                ):
+                    self._last_readback = _apply_settings_notification(self._last_readback, state)
 
         if self._dispatcher is not None:
             self._dispatcher.on_engine_message(message)
@@ -240,8 +267,10 @@ class PolicyGatewaySession:
         response["id"] = request_id
         await connection.write_message(response)
 
-    async def _deny(self, connection: GatewaySocket, request_id: int | str) -> None:
-        await self._reply(connection, request_id, {"error": {"code": -32001, "message": "gateway request denied"}})
+    async def _deny(
+        self, connection: GatewaySocket, request_id: int | str, message: str = "gateway request denied"
+    ) -> None:
+        await self._reply(connection, request_id, {"error": {"code": -32001, "message": message}})
 
     async def _read_config(self, cwd: str | None) -> dict[str, Any]:
         params: dict[str, Any] = {"cwd": cwd} if cwd else {}
@@ -253,9 +282,14 @@ class PolicyGatewaySession:
 
     async def _readback(self) -> Readback:
         assert self._thread_id is not None
-        resume = await self._engine.request("thread/resume", {"threadId": self._thread_id})
+        resume = await self._engine.request("thread/resume", {"threadId": self._thread_id, "excludeTurns": True})
         if "error" not in resume and isinstance(resume.get("result"), dict):
+            self._has_rollout = True
             self._last_readback = deepcopy(resume["result"])
+        elif not self._has_rollout and _is_no_rollout_error(resume.get("error")) and self._last_readback is not None:
+            pass
+        else:
+            raise RuntimeError(f"thread policy readback failed: {resume.get('error')}")
         last = self._last_readback
         if last is None:
             raise RuntimeError("thread policy readback unavailable")
@@ -263,7 +297,7 @@ class PolicyGatewaySession:
         config = await self._read_config(response.get("cwd") or self._thread_cwd)
         return response, config, {}
 
-    async def _enforce_and_bind(self, result: dict[str, Any]) -> dict[str, Any]:
+    async def _enforce_and_bind(self, result: dict[str, Any], *, has_rollout: bool) -> dict[str, Any]:
         thread = result.get("thread")
         if not isinstance(thread, dict) or not isinstance(thread.get("id"), str) or not thread["id"]:
             raise RuntimeError("engine did not return a thread id")
@@ -274,35 +308,57 @@ class PolicyGatewaySession:
         desired_ap = self._policy.approval_policy
 
         effective = deepcopy(result)
+        rollout_present = has_rollout
         if not _policy_matches(effective, desired_sp, desired_ap):
             update_params: dict[str, Any] = {"threadId": thread_id}
             if desired_sp is not None:
                 update_params["sandboxPolicy"] = desired_sp
             if desired_ap is not None:
                 update_params["approvalPolicy"] = desired_ap
-            upd = await self._engine.request("thread/settings/update", update_params)
-            if "error" in upd:
-                raise RuntimeError(f"thread/settings/update failed: {upd['error']}")
-            reread = await self._engine.request("thread/resume", {"threadId": thread_id})
-            if "error" not in reread and isinstance(reread.get("result"), dict):
-                effective = deepcopy(reread["result"])
-            else:
-                if desired_sp is not None:
-                    effective["sandbox"] = desired_sp
-                if desired_ap is not None:
-                    effective["approvalPolicy"] = desired_ap
-                effective["activePermissionProfile"] = None
+            loop = asyncio.get_running_loop()
+            notif_future: asyncio.Future[dict[str, Any]] = loop.create_future()
+            self._settings_notify_waiter = (thread_id, notif_future)
+            try:
+                upd = await self._engine.request("thread/settings/update", update_params)
+                if "error" in upd:
+                    raise RuntimeError(f"thread/settings/update failed: {upd['error']}")
+                reread = await self._engine.request("thread/resume", {"threadId": thread_id, "excludeTurns": True})
+                if "error" not in reread and isinstance(reread.get("result"), dict):
+                    effective = deepcopy(reread["result"])
+                    rollout_present = True
+                elif _is_no_rollout_error(reread.get("error")):
+                    try:
+                        notif_state = await asyncio.wait_for(notif_future, timeout=_SETTINGS_NOTIFY_TIMEOUT_SECONDS)
+                    except TimeoutError as exc:
+                        raise RuntimeError(
+                            "server did not confirm updated policy via thread/resume or thread/settings/updated"
+                        ) from exc
+                    effective = _apply_settings_notification(effective, notif_state)
+                    rollout_present = False
+                else:
+                    raise RuntimeError(f"policy verification readback failed: {reread.get('error')}")
+            finally:
+                self._settings_notify_waiter = None
 
-        self._thread_id = thread_id
-        self._thread_cwd = effective.get("cwd") if isinstance(effective.get("cwd"), str) else cwd
-        self._last_readback = deepcopy(effective)
+        if not _policy_matches(effective, desired_sp, desired_ap):
+            raise RuntimeError("effective server policy does not match launch policy")
+
         readback = capture_policy_readback(effective, config, {})
         fence = PolicyFence(readback, lambda: live(self._owner))
         gateway_policy = GatewayPolicy(self._engine, fence, self._readback)
         dispatcher = BoundGatewayDispatcher(self._engine, gateway_policy, thread_id, self._initialize_result)
         dispatcher._clients.update(self._clients)
         dispatcher._owner = self._owner_conn
+
+        previous_policy = self._gateway_policy
+        self._thread_id = thread_id
+        self._thread_cwd = effective.get("cwd") if isinstance(effective.get("cwd"), str) else cwd
+        self._has_rollout = rollout_present
+        self._last_readback = deepcopy(effective)
+        self._gateway_policy = gateway_policy
         self._dispatcher = dispatcher
+        if previous_policy is not None:
+            previous_policy.invalidate("session switched to another thread")
         return effective
 
     async def _handle_primary_open(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -316,8 +372,40 @@ class PolicyGatewaySession:
         reply = await self._engine.request(method, forwarded)
         if "error" in reply or not isinstance(reply.get("result"), dict):
             return reply
-        effective = await self._enforce_and_bind(reply["result"])
+        effective = await self._enforce_and_bind(reply["result"], has_rollout=(method == "thread/resume"))
         return {"result": effective}
+
+    async def _handle_auxiliary_readonly_start(self, params: dict[str, Any]) -> dict[str, Any]:
+        requested_sandbox = params.get("sandbox")
+        if requested_sandbox is not None and requested_sandbox != "read-only":
+            raise RuntimeError("auxiliary read-only thread requested non-read-only sandbox")
+        reply = await self._engine.request("thread/start", params)
+        if "error" in reply or not isinstance(reply.get("result"), dict):
+            return reply
+        result = reply["result"]
+        if result.get("sandbox") != _READONLY_SANDBOX:
+            raise RuntimeError("auxiliary read-only thread did not attest readOnly sandbox")
+        thread = result.get("thread")
+        tid = thread.get("id") if isinstance(thread, dict) else None
+        if not isinstance(tid, str) or not tid:
+            raise RuntimeError("auxiliary read-only thread returned no thread id")
+        self._aux_readonly_threads[tid] = {
+            "cwd": result.get("cwd"),
+            "approvalPolicy": result.get("approvalPolicy"),
+        }
+        return reply
+
+    def _aux_turn_allowed(self, tid: str, params: dict[str, Any]) -> bool:
+        recorded = self._aux_readonly_threads.get(tid)
+        if recorded is None:
+            return False
+        if any(params.get(key) is not None for key in ("sandboxPolicy", "permissions", "runtimeWorkspaceRoots")):
+            return False
+        for key in ("approvalPolicy", "cwd"):
+            requested = params.get(key)
+            if requested is not None and requested != recorded.get(key):
+                return False
+        return True
 
     async def __call__(self, owner: bool, message: dict[str, Any], connection: GatewaySocket) -> None:
         method = message.get("method")
@@ -328,15 +416,44 @@ class PolicyGatewaySession:
             params = {} if raw_params is None else raw_params
             if owner and isinstance(params, dict) and request_id is not None:
                 if method == "thread/start" and _is_auxiliary_readonly_start(params):
-                    reply = await self._engine.request(method, params)
-                    result = reply.get("result")
-                    if isinstance(result, dict) and isinstance(result.get("thread"), dict):
-                        tid = result["thread"].get("id")
-                        if isinstance(tid, str) and tid:
-                            self._aux_readonly_threads.add(tid)
+                    try:
+                        reply = await self._handle_auxiliary_readonly_start(params)
+                    except Exception as exc:
+                        print(
+                            f"codex-policy-gateway: auxiliary thread/start refused: {exc}", file=sys.stderr, flush=True
+                        )
+                        await self._deny(connection, request_id, str(exc))
+                        return
                     await self._reply(connection, request_id, reply)
                     return
-                if method == "turn/start" and params.get("threadId") in self._aux_readonly_threads:
+                if (
+                    method == "turn/start"
+                    and isinstance(params.get("threadId"), str)
+                    and params["threadId"] in self._aux_readonly_threads
+                ):
+                    tid = params["threadId"]
+                    if not self._aux_turn_allowed(tid, params):
+                        detail = (
+                            "auxiliary read-only turn cannot change sandbox, permissions, approvalPolicy, cwd, or roots"
+                        )
+                        print(f"codex-policy-gateway: {detail}", file=sys.stderr, flush=True)
+                        await self._deny(connection, request_id, detail)
+                        return
+                    reply = await self._engine.request(method, params)
+                    await self._reply(connection, request_id, reply)
+                    return
+                if method in {"thread/start", "thread/resume", "thread/fork"}:
+                    async with self._bind_lock:
+                        try:
+                            reply = await self._handle_primary_open(method, params)
+                        except Exception as exc:
+                            detail = f"cannot enforce launch policy on {method}: {exc}"
+                            print(f"codex-policy-gateway: {detail}", file=sys.stderr, flush=True)
+                            await self._deny(connection, request_id, detail)
+                            return
+                    await self._reply(connection, request_id, reply)
+                    return
+                if method in _OWNER_ANY_THREAD_READS and params.get("threadId") != self._thread_id:
                     reply = await self._engine.request(method, params)
                     await self._reply(connection, request_id, reply)
                     return
@@ -369,20 +486,19 @@ class PolicyGatewaySession:
             await self._deny(connection, request_id)
             return
 
-        if owner and method in {"thread/start", "thread/resume"}:
+        if owner and method in {"thread/start", "thread/resume", "thread/fork"}:
             async with self._bind_lock:
-                if self._dispatcher is not None:
-                    await self._deny(connection, request_id)
-                    return
                 try:
                     reply = await self._handle_primary_open(method, params)
-                except Exception:
-                    await self._deny(connection, request_id)
+                except Exception as exc:
+                    detail = f"cannot enforce launch policy on {method}: {exc}"
+                    print(f"codex-policy-gateway: {detail}", file=sys.stderr, flush=True)
+                    await self._deny(connection, request_id, detail)
                     return
             await self._reply(connection, request_id, reply)
             return
 
-        if owner and (method in _OWNER_READS or method in {"thread/read", "thread/turns/list", "thread/items/list"}):
+        if owner and (method in _OWNER_READS or method in _OWNER_ANY_THREAD_READS):
             reply = await self._engine.request(method, params)
             await self._reply(connection, request_id, reply)
             return
