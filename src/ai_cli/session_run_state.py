@@ -1,5 +1,6 @@
 """Durable supervisor state, independent of terminal tracking and hook evidence."""
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import portalocker
 
-from . import agy_session, config, host_fence, session_naming
+from . import agy_session, config, host_fence, session_naming, session_register
 from . import session_registry as registry
 
 LOGGER = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ PUBLISH_DEFAULTS = {
     "remote": "origin",
     "ref_prefix": "refs/heads/fleet-sessions/",
     "debounce_seconds": 60,
+    "heartbeat_seconds": 600,
     "host": "",
 }
 
@@ -522,7 +524,64 @@ def record_agent(name: str, pid: int, generation: str | None = None, *, cmdline:
         return True
 
     registry._mutate(change, timeout=2)
-    return refusal[0] if refusal else None
+    if refusal:
+        return refusal[0]
+    _announce_start(name, pid, pane=os.environ.get("TMUX_PANE", ""))
+    return None
+
+
+def _announce_start(name: str, pid: int, *, session_id: str = "", pane: str = "") -> None:
+    family = family_for(name)
+    if family in _AGENT_PROGRAMS:
+        session_register.started(canonical_name(name), _AGENT_PROGRAMS[family], pid, session_id=session_id, pane=pane)
+
+
+def _announce_end(row: dict) -> None:
+    """Report a manual exit, unless another running row still holds the session's name."""
+    if row.get("probe") or not row.get("agent_identity") or (row.get("exit") or {}).get("cause") != "manual_exit":
+        return
+    name = canonical_name(row["name"])
+    family = family_for(row["name"])
+    if family not in _AGENT_PROGRAMS:
+        return
+    others = (
+        other
+        for other in registry.load_registry()["sessions"]
+        if other.get("kind") == "local" and other.get("name") != row["name"] and other.get("run_state") == "running"
+    )
+    if not any(canonical_name(other["name"]) == name for other in others):
+        session_register.ended(name, _AGENT_PROGRAMS[family])
+
+
+def _live_agents() -> list[tuple[dict, int]]:
+    """Each local row whose recorded agent process still runs, with that process id."""
+    import psutil
+
+    live = []
+    for row in registry.load_registry()["sessions"]:
+        identity = row.get("agent_identity") or {}
+        if row.get("kind") != "local" or row.get("run_state") == "exited" or row.get("probe"):
+            continue
+        with contextlib.suppress(psutil.Error, TypeError, ValueError):
+            if psutil.Process(identity.get("pid") or -1).create_time() == identity.get("started_at"):
+                live.append((row, identity["pid"]))
+    return live
+
+
+def announce_running() -> list[str]:
+    """Run the start command for every agent this host already runs; return their names."""
+    names = []
+    for row, pid in _live_agents():
+        _announce_start(row["name"], pid)
+        names.append(canonical_name(row["name"]))
+    return names
+
+
+def announce_session_id(name: str, family: str, session_id: str) -> None:
+    """Run the start command again once the client has told its own session id."""
+    for row, pid in _live_agents():
+        if canonical_name(row["name"]) == name and family_for(row["name"]) == family:
+            _announce_start(row["name"], pid, session_id=session_id, pane=os.environ.get("TMUX_PANE", ""))
 
 
 def register(name: str, *, recipe: dict, host: str, new_start: bool = False, probe: bool = False) -> dict:
@@ -764,10 +823,12 @@ def mark(
         registry._mutate(
             change, write_failure=fallback if state == "exited" else None, timeout=2, after_write=clear_safety
         )
-        return True
     except Exception as exc:
         LOGGER.error("session state persistence refused: %s", exc)
         return False
+    if state == "exited":
+        _announce_end(accepted)
+    return True
 
 
 def request_wind_down(record: dict) -> None:
@@ -873,4 +934,5 @@ def request_manual_exit(
         raise OSError("registry exit commit failed; recovery evidence retained")
 
     registry._mutate(change, write_failure=fallback, timeout=2)
+    _announce_end(accepted)
     return accepted

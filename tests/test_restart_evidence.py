@@ -110,7 +110,18 @@ def test_given_ac_f3_model_window_when_context_checked_then_known_or_configured_
     assert restart.context_gate(rows, settings) is allowed
 
 
-@pytest.mark.parametrize("model", ["claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5"])
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-opus-5-5",
+        "claude-opus-5-6",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
+        "claude-haiku-5-5",
+    ],
+)
 @pytest.mark.parametrize(("tokens", "allowed"), [(40_000, True), (40_001, False)])
 def test_given_ac_f3_claude_5_model_when_context_checked_then_base_window_is_200k(model, tokens, allowed):
     rows = [
@@ -353,14 +364,12 @@ def test_given_ac_f2_wrapped_server_when_identity_differs_then_background_refuse
         ("user-project", 0, True),
         ("project", 0, True),
         ("project", 60, True),
-        ("project", 61, False),
+        ("project", 61, True),
         ("project", -1, False),
         ("project", None, False),
     ],
 )
-def test_given_wrapped_mcp_when_birth_and_config_checked_then_only_startup_server_allowed(
-    mcp_tree, location, delay, allowed
-):
+def test_given_wrapped_mcp_with_args_when_checked_then_birth_cannot_precede_agent(mcp_tree, location, delay, allowed):
     command = mcp_tree.home / ".claude" / "bin" / "notifier"
     servers = {"mcpServers": {"notifier": {"command": str(command), "args": ["mcp-adapter"]}}}
     path = mcp_tree.cwd / ".mcp.json" if location == "project" else mcp_tree.home / ".claude.json"

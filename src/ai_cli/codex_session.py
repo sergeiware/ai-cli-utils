@@ -489,6 +489,9 @@ def confirm_from_environment(args: list[str]) -> int:
     from .session_register import register
 
     register("codex")
+    from .session_run_state import announce_session_id
+
+    announce_session_id(os.environ.get("AI_SESSION_NAME", ""), "codex", event["session_id"])
     return 0
 
 
@@ -927,7 +930,12 @@ def resume_model_flags(thread_id: str, extra_args: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from .launch_permissions import codex_permission_config, codex_permission_flags, codex_workspace_config
+    from .launch_permissions import (
+        codex_permission_config,
+        codex_permission_flags,
+        codex_workspace_config,
+        split_codex_permission_overrides,
+    )
 
     raw = list(sys.argv[1:] if argv is None else argv)
     with slot_writer_recovery.trampoline_launch_log() as close_launch_log:
@@ -991,18 +999,26 @@ def main(argv: list[str] | None = None) -> int:
                     start(Path(record))
                 except ControlBridgeUnavailableError as exc:
                     raise IdentityError(str(exc)) from exc
+                extracted_overrides, tui_extra_args = split_codex_permission_overrides(extra_args)
                 attached = _publisher_attach(
-                    args[3], config, [*codex_permission_config(sandbox=sandbox, extra_args=extra_args), *workspace]
+                    args[3],
+                    config,
+                    [
+                        *codex_permission_config(sandbox=sandbox, extra_args=extra_args),
+                        *workspace,
+                        *extracted_overrides,
+                    ],
                 )
                 own = attached or exclusive_process_flags()
                 local_permissions = [] if attached else [*perm_flags, *workspace]
-                saved_flags = resume_model_flags(target, extra_args) if target != "new" else []
+                effective_extra = tui_extra_args if attached else extra_args
+                saved_flags = resume_model_flags(target, effective_extra) if target != "new" else []
                 model_flags = saved_flags + _codex_launch_model_flags(
-                    session_name or args[3], [*saved_flags, *extra_args]
+                    session_name or args[3], [*saved_flags, *effective_extra]
                 )
                 command = ["codex", "-c", config, *UPDATE_CHECK_OFF, *local_permissions, *model_flags]
                 command.extend(["resume", *own, target] if target != "new" else own)
-                command.extend(extra_args)
+                command.extend(effective_extra)
                 prompt = _take_prompt()
                 if prompt:
                     command.append(prompt)

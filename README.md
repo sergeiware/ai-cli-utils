@@ -292,6 +292,7 @@ after changing a command's help, never edit it by hand.
 |---|---|
 | [`ai add-name`](docs/reference/cli.md#ai-add-name) | Session names: add a name to the name database without a prompt |
 | [`ai adopt-session`](docs/reference/cli.md#ai-adopt-session) | Register a session started outside `ai` for managed resume. |
+| [`ai assign-session-ids`](docs/reference/cli.md#ai-assign-session-ids) | Session names: give every existing registry row the current row schema and a permanent session id, in one transaction; a second run finds nothing to assign |
 | [`ai attach`](docs/reference/cli.md#ai-attach) | Attach to a tmux session by name |
 | [`ai audit-sessions`](docs/reference/cli.md#ai-audit-sessions) | Survey titled Claude Code sessions fleet-wide and report which `ai c <n>` cannot resume |
 | [`ai backfill-trust`](docs/reference/cli.md#ai-backfill-trust) | Register Claude Code workspace trust for every repo under a root (fixes 'workspace has not been trusted' permission drops, GH #72896) |
@@ -663,7 +664,8 @@ user, project and local Claude Code settings, without changing those files.
 Unknown evidence refuses. Every transcript record is scanned in 64 KiB chunks;
 a temporary disk-backed ledger matches background launches and completions across
 the entire history. Only the last 8 MiB of complete main-chain records are retained
-for turn, compaction and context checks. Missing tail evidence still refuses.
+for turn, compaction and context checks. The ledger also retains extended-window
+usage evidence by model. Missing tail evidence still refuses.
 An individual record over 8 MiB, an incomplete or malformed record, a read failure,
 a changing file, or an unmatched launch refuses with `background-work`. There is
 no history size limit. Temporary ledger files are removed after the scan.
@@ -677,15 +679,22 @@ with `background-work`; non-npx entries retain their existing behavior.
 
 Context must be at or below 20 percent, or within one assistant turn of an automatic
 compaction. Missing usage and unknown model windows do not count as zero.
-`context_window_tokens` wins over transcript window evidence. Otherwise, the latest
-main-chain assistant usage row's matching `requestedModel` takes precedence: `[1m]`
-selects 1,000,000 for known non-haiku models; an untagged request selects the base
-table window (200,000 for known models), even when `message.model` has `[1m]`.
+`context_window_tokens` wins over all session window evidence. Otherwise, `[1m]` on
+the client's `--model` option or the latest main-chain assistant usage row's
+`requestedModel` selects 1,000,000 when the answering model belongs to the same
+non-haiku family. This includes aliases such as `opus[1m]`. A matching `requestedModel`
+without the tag selects the base table window (200,000 for known models), even when
+`message.model` has `[1m]`.
 Provider prefixes through the last `anthropic.` and trailing Bedrock `-v<digits>:<digits>`
 versions are stripped when comparing bases and looking up windows. A malformed or
 mismatched request is ignored: fall back to a `[1m]` suffix on `message.model`
-(known non-haiku models only), then the model table. Unknown windows require an
-explicit override. The status line assumes 1,000,000 for the Claude 5 family, so
+(known non-haiku models only), then the model table. The session's transcript can
+raise a 200,000 window to 1,000,000 when an earlier request for the current model,
+or a compaction immediately following requests for that model, used more than
+200,000 context tokens. A pinned restart carries forward the `[1m]` suffix for a
+tagged or proven model. If the base window blocks restart, relaunch the session
+with the `[1m]` model suffix. With no session or table evidence, set an explicit
+override. The status line assumes 1,000,000 for the Claude 5 family, so
 its percentage can differ from this gate's. A manual compaction passes only
 through the percentage gate.
 
@@ -915,10 +924,12 @@ complete TOML contract example is in
 [tests/fixtures/restart_mcp_servers.toml](tests/fixtures/restart_mcp_servers.toml);
 its empty-file stamps are placeholders to replace with installation measurements.
 
-Only a matching direct child born from 0 through 60 seconds after the agent is
-allowed as a server root; its own subtree is then allowed. Unknown, late or
-unreadable roots still refuse, as do unfinished transcript tasks. Installing this
-file does not relax registry, background task, turn, context or supervisor gates.
+A matching direct child must be born at or after the agent to qualify as a server
+root. Certified entries and configured commands with arguments can match at any
+age. Configured commands without arguments match only through 60 seconds after
+the agent starts. A matched root's subtree can pass the descendant check. Unknown
+or unreadable roots and unfinished transcript tasks still refuse. An unclassified
+live descendant refusal includes only the program name.
 
 The injection adapter submits `/exit` for `mechanism = "exit"` or unavailable
 signal access. It must preserve the session when background work is reported.
@@ -1247,7 +1258,9 @@ tmux session with exactly its name while this host holds its name row), retire i
 worktree (`retire-session`), delete each anchored branch whose tip is contained in its
 upstream or `origin/main` (any other is kept and named), copy the client transcript into
 `session-deletions/` in the state directory and read it back before removing it, then
-release the name. The first refusal stops the chain with that step's own message; a
+release the name. For an Antigravity session it archives the conversation's files
+and its index entries, removes both, and prints the commands that put them back; a
+conversation that also belongs to another workspace is refused. The first refusal stops the chain with that step's own message; a
 re-run continues from the first step not yet done. Run on another host, a recorded
 remote mirror routes it to the owning host; with no mirror it prints the command to run
 there.
@@ -2076,7 +2089,29 @@ max_timeout_seconds = 60
 attempts = 2
 timeout_seconds = 60
 max_timeout_seconds = 120
+
+[retry.restart_transcript]
+timeout_seconds = 0.25
+growth = 1.0
+max_timeout_seconds = 0.25
+delay_seconds = 0.2
+max_delay_seconds = 0.2
+jitter = 0.0
+max_total_seconds = 2
+
+[retry.restart_mcp_allowlist]
+timeout_seconds = 0.25
+growth = 1.0
+max_timeout_seconds = 0.25
+delay_seconds = 0.2
+max_delay_seconds = 0.2
+jitter = 0.0
+max_total_seconds = 2
 ```
+
+Restart checks and actions share the transcript ledger. If the transcript grows during
+a read, the retry policy controls how long they wait and how many reads they try. The
+total limits when another read can start. A read already in progress runs to completion.
 
 A key your file leaves out takes the shipped value
 ([src/ai_cli/data/retry.toml](src/ai_cli/data/retry.toml)). The template

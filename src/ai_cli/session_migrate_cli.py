@@ -184,7 +184,7 @@ def _adoption_title(repo_root: Path, name: str, human: str):
     return title, reserve
 
 
-def _adopt_agy(name, repo, source, conversation, pid, tmux_session, paired_host, stopped, dry_run, yes):
+def _adopt_agy(name, repo, source, conversation, pid, tmux_session, paired_host, stopped, dry_run, yes, approval):
     from . import agy_adopt
     from .session_adopt import AdoptionError
 
@@ -209,6 +209,8 @@ def _adopt_agy(name, repo, source, conversation, pid, tmux_session, paired_host,
             agy_cfg = _config.load_config(read_only=True)
             command = agy_cfg.get("agy", {}).get("command") or "agy"
             agy_perms = _launch_permissions.resolve_launch_permissions("g", agy_cfg)
+        if adoption.create_worktree:
+            _require_slug_approval(adoption.repo, "", adoption.title, approval, dry_run=dry_run)
         if dry_run or not yes:
             action = "create" if adoption.create_worktree else "reuse"
             _out.emit(Tag.ADOPT, "adopt", f"{adoption.conversation} in {adoption.workspace}")
@@ -345,6 +347,26 @@ def _migration_stem(repo_root: Path) -> str:
     """``{repo-alias}-{host-alias}`` for the repo a migration renames sessions in."""
     return _session_naming.naming_prefix(
         _config.resolve_project_prefix(repo_root), _session_naming.resolve_host_alias()
+    )
+
+
+def _require_slug_approval(repo_root: Path, old: str, new: str, approval: str, *, dry_run: bool) -> None:
+    """Exit 1 when an AI session renames OLD, or adopts a session (no OLD), to a title with an unapproved slug."""
+    from . import launch_reporter
+    from .session_launch import slug_gate
+
+    try:
+        stem = _migration_stem(repo_root)
+    except (_session_naming.HostAliasError, _config.ProjectPrefixError):
+        return
+    slug_gate.require_rename_approval(
+        old=old,
+        new=new,
+        stem=stem,
+        config=_config.load_config(),
+        approval=approval,
+        dry_run=dry_run,
+        reporter=launch_reporter.active(),
     )
 
 

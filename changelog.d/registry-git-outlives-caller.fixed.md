@@ -1,0 +1,1 @@
+- A registry git fetch or push is now ended at its time limit even when the process that started it is killed, so a stuck git no longer stays behind holding ref locks.

@@ -12,6 +12,7 @@ import pytest
 from conftest import _make_list_panes_output
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from process_ownership import OWNED_PROCESS_LIFETIME, reap, spawn_owned_sleeper
+from process_wait import scaled
 
 import ai_cli.session as _session_module
 from ai_cli import process_probe
@@ -898,7 +899,7 @@ class TestCreateWorktreeEdgeCases2:
 
         def block_upstream(*_args):
             initialization_started.set()
-            assert release_initialization.wait(timeout=2)
+            assert release_initialization.wait(timeout=scaled(2))
 
         def launch(name):
             results[name] = create_worktree("myrepo-tst-1", with_status=True)
@@ -914,7 +915,7 @@ class TestCreateWorktreeEdgeCases2:
         ):
             first = threading.Thread(target=launch, args=("first",))
             first.start()
-            assert initialization_started.wait(timeout=2)
+            assert initialization_started.wait(timeout=scaled(2))
             second = threading.Thread(target=launch, args=("second",))
             second.start()
             assert not second_finished.wait(timeout=0.1)
@@ -961,7 +962,7 @@ class TestCreateWorktreeEdgeCases2:
         def fail_creator_upstream(_repo_root, branch, _upstream):
             assert branch == "wt-myrepo-tst-1"
             creator_initializing.set()
-            assert release_creator_failure.wait(timeout=2)
+            assert release_creator_failure.wait(timeout=scaled(2))
             raise RuntimeError("creator initialization failed")
 
         def launch(name):
@@ -982,7 +983,7 @@ class TestCreateWorktreeEdgeCases2:
         ):
             creator = threading.Thread(target=launch, args=("creator",))
             creator.start()
-            assert creator_initializing.wait(timeout=2)
+            assert creator_initializing.wait(timeout=scaled(2))
             waiter = threading.Thread(target=launch, args=("waiter",))
             waiter.start()
             assert not waiter_finished.wait(timeout=0.1)

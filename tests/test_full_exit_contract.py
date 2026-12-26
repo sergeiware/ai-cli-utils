@@ -14,6 +14,7 @@ import pytest
 from click.testing import CliRunner
 from host_naming_registry import refuse_the_hosts_naming_registry  # noqa: F401
 from process_ownership import reap, spawn_owned
+from process_wait import scaled
 from test_session_boot_relaunch import boot_cli as boot_cli
 from test_session_boot_relaunch import boot_record as boot_record
 
@@ -45,7 +46,7 @@ def _tmux(*args):
     binary = shutil.which("tmux")
     if binary is None:
         pytest.skip("tmux is unavailable")
-    result = subprocess.run([binary, *args], capture_output=True, text=True, check=False, timeout=10)
+    result = subprocess.run([binary, *args], capture_output=True, text=True, check=False, timeout=scaled(10))
     if "Operation not permitted" in result.stderr:
         pytest.skip("sandbox denies connections to private tmux sockets")
     assert result.returncode == 0, result.stderr
@@ -253,7 +254,7 @@ def test_given_owned_run_when_full_exit_is_retried_then_only_proved_teardown_is_
     assert names() == {NAME, "neighbor"}
 
     opened.touch()
-    code = supervisor.wait(timeout=12)
+    code = supervisor.wait(timeout=scaled(12))
     assert code in (0, None), checkpoint.with_name("supervisor.log").read_text(encoding="utf-8")
     with monkeypatch.context() as later_boot:
         later_boot.setattr(registry, "current_boot_id", lambda: "boot-2")

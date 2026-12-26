@@ -1775,6 +1775,25 @@ class TestCdpStartKeepsSignIns:
 
         assert "--restore-last-session" not in self.popen.call_args.args[0]
 
+    def test_given_extra_args_when_started_then_it_appends_flags_and_expands_home(self, tmp_path, profile, monkeypatch):
+        home = tmp_path / "home"
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("USERPROFILE", str(home))
+        self._start(tmp_path, profile, {"extra_args": ["--enable-logging", "--load-extension=~/my extension"]})
+
+        assert self.popen.call_args.args[0][-2:] == ["--enable-logging", f"--load-extension={home / 'my extension'}"]
+
+    @pytest.mark.parametrize("extra_args", ["--enable-logging", ["--enable-logging", 42]])
+    def test_given_invalid_extra_args_when_started_then_it_refuses_before_launch(
+        self, tmp_path, profile, capsys, extra_args
+    ):
+        with pytest.raises(SystemExit) as exit_info:
+            self._start(tmp_path, profile, {"extra_args": extra_args})
+
+        assert exit_info.value.code == 1
+        assert "cdp.extra_args must be a list of strings" in capsys.readouterr().err
+        self.popen.assert_not_called()
+
     def test_given_many_starts_when_snapshotting_then_only_the_newest_seven_remain(self, tmp_path, profile):
         backup_root = tmp_path / "backups"
         for index in range(10):

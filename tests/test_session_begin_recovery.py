@@ -231,7 +231,7 @@ def test_given_tmux_legacy_supervisor_when_begin_stops_then_pane_accepts_shell_i
 
     def tmux(*args):
         result = subprocess.run(
-            ["tmux", "-S", sock, *args], env=env, capture_output=True, text=True, check=False, timeout=5
+            ["tmux", "-S", sock, *args], env=env, capture_output=True, text=True, check=False, timeout=scaled(5)
         )
         assert result.returncode == 0, result.stderr
         return result

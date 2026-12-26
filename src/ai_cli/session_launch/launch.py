@@ -59,8 +59,10 @@ from . import claude_resume as _claude_resume
 from . import engine_command as _engine_command
 from . import identity as _session_identity
 from . import migration as _launch_migration
+from . import recorded_repo as _recorded_repo
 from . import remote as _remote_launch
 from . import reuse_gate as _reuse_gate
+from . import slug_gate as _slug_gate
 from . import terminal as _terminal
 from .engine_command import _print_agy_tmux_launch
 
@@ -238,18 +240,6 @@ def _relaunch_argv(name: str, session_name: str) -> list[str]:
         argv[len(argv) - 1 - argv[::-1].index(name)] = session_name
         return argv
     return [*argv, session_name]
-
-
-def _holds_canonical_record(session_name: str) -> bool:
-    """Whether this machine's session registry holds a non-probe record for ``session_name``."""
-    try:
-        sessions = _session_registry.load_registry()["sessions"]
-    except Exception:
-        return False
-    return any(
-        record.get("kind") == "local" and record.get("name") == session_name and not record.get("probe")
-        for record in sessions
-    )
 
 
 def _track_launch(
@@ -695,7 +685,7 @@ def _check_engine_prerequisites(
         )
         if pi_warning:
             reporter.warning("mode", pi_warning)
-    if engine == "cx" and not shutil.which("codex"):
+    if engine == "cx" and not _terminal.ensure_codex_on_path():
         reporter.error("request", "codex executable not found on PATH. Install Codex, then retry.")
         sys.exit(1)
     if engine == "g":
@@ -1865,7 +1855,7 @@ def _launch_bare(
     # Pin the identity the tmux session script exports: the canonical name for every
     # agent, and the task-list namespace for Claude Code and Codex, so the CC task
     # panel survives process restarts and a Codex session resolves its caller.
-    os.environ["AI_SESSION_NAME"] = ai_name
+    os.environ.update(AI_SESSION_NAME=ai_name, AGENT_WAKE_SESSION=ai_name)
     if engine in ("c", "cx"):
         os.environ["CLAUDE_CODE_TASK_LIST_ID"] = ai_name
     try:
@@ -2144,7 +2134,7 @@ def _launch_once(
             )
         _terminal._exec_tmux(tmux_binary.argv_for_socket(tmux_socket, "attach-session", "-t", once_identity.session_id))
         return
-    identity_flags = ["-e", f"AI_SESSION_NAME={ai_name}"]
+    identity_flags = ["-e", f"AI_SESSION_NAME={ai_name}", "-e", f"AGENT_WAKE_SESSION={ai_name}"]
     if engine in ("c", "cx"):
         identity_flags += ["-e", f"CLAUDE_CODE_TASK_LIST_ID={ai_name}"]
     once_args = (
@@ -2621,6 +2611,7 @@ def _do_session_launch(
     firstmate: bool = False,
     full_exit_boot: str = "",
     new_session_override: str = "",
+    slug_approval: str = "",
 ) -> None:
     agent_diagnostic_path = os.environ.pop(AGENT_DIAGNOSTIC_ENV, "")
     # One reporter for every line this launch prints. Defaulting to the active one
@@ -2684,6 +2675,9 @@ def _do_session_launch(
     # engine runs fine without a project environment, and making a launch depend
     # on it is a regression that was already fixed once. So this
     # auto-installs when it can and otherwise prints remediation and continues.
+    if resume and name and replay_recipe is None and not (remote or project or project_prefix_override):
+        _recorded_repo.enter_recorded_repo(name, reporter)
+
     if not no_direnv:
         _preflight_direnv(
             config=config,
@@ -2877,19 +2871,26 @@ def _do_session_launch(
         else list(extra_args)
     )
 
-    if not (resume or is_remote or probe or agy_recovery or take_over or replay_recipe is not None):
-        _reuse_gate.require_reuse(
-            engine=engine,
-            name=(naming.custom if naming else None) or name,
-            project=project or ("" if remote else _config.get_current_project_name()),
-            project_prefix=project_prefix,
-            config=config,
-            override=new_session_override,
-            firstmate=firstmate,
-            remote=remote,
-            dry_run=dry_run,
-            reporter=reporter,
-        )
+    came_over_ssh = is_remote and not _slug_gate.parent_agent()
+    if not (resume or probe or came_over_ssh or replay_recipe is not None):
+        gate = {
+            "engine": engine,
+            "project_prefix": project_prefix,
+            "config": config,
+            "firstmate": firstmate,
+            "remote": remote,
+            "dry_run": dry_run,
+            "reporter": reporter,
+        }
+        repo_alias = (project if remote and project else project_prefix).lower()
+        _slug_gate.require_approval(name=name, naming=naming, repo_alias=repo_alias, approval=slug_approval, **gate)
+        if not (agy_recovery or take_over):
+            _reuse_gate.require_reuse(
+                name=(naming and naming.custom) or name,
+                project=project or ("" if remote else _config.get_current_project_name()),
+                override=new_session_override,
+                **gate,
+            )
 
     if remote:
         _launch_on_remote_host(
@@ -3163,7 +3164,7 @@ def _do_session_launch(
         split=split,
     ):
         return
-    if probe and _holds_canonical_record(session_id):
+    if probe and _recorded_repo.holds_canonical_record(session_id):
         reporter.error(
             "session",
             f"{session_id} is the title of a canonical session this machine records, and a "

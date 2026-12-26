@@ -13,6 +13,7 @@ then every `ai internal` action. For walk-throughs and configuration, see the
 |---|---|
 | [`ai add-name`](#ai-add-name) | Session names: add a name to the name database without a prompt |
 | [`ai adopt-session`](#ai-adopt-session) | Register a session started outside `ai` for managed resume. |
+| [`ai assign-session-ids`](#ai-assign-session-ids) | Session names: give every existing registry row the current row schema and a permanent session id, in one transaction; a second run finds nothing to assign |
 | [`ai attach`](#ai-attach) | Attach to a tmux session by name |
 | [`ai audit-sessions`](#ai-audit-sessions) | Survey titled Claude Code sessions fleet-wide and report which `ai c <n>` cannot resume |
 | [`ai backfill-trust`](#ai-backfill-trust) | Register Claude Code workspace trust for every repo under a root (fixes 'workspace has not been trusted' permission drops, GH #72896) |
@@ -236,6 +237,20 @@ Arguments:
 | `-M` | `--tmux-session` | `TEXT` | Discover the Antigravity conversation from a tmux session |
 | `-R` | `--paired-host` |  | Adopt on the paired host for a g-r- tmux slot |
 | `-S` | `--stopped` |  | Confirm Antigravity has stopped when liveness cannot be checked |
+| `-l` | `--slug-approval` | `TASK` | As in `ai c`: the task that approves a slug in the title  [default: ""] |
+| `-h` | `--help` |  | Show this message and exit. |
+
+## ai assign-session-ids
+
+```text
+ai assign-session-ids [OPTIONS]
+```
+
+Session names: give every existing registry row the current row schema and a permanent session id, in one transaction; a second run finds nothing to assign
+
+| Short | Long | Value | Description |
+|---|---|---|---|
+| `-d` | `--dry-run` |  | List the rows that would change and write nothing |
 | `-h` | `--help` |  | Show this message and exit. |
 
 ## ai attach
@@ -309,6 +324,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
 | `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
@@ -521,6 +537,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
 | `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
@@ -694,6 +711,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
 | `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
@@ -1047,6 +1065,7 @@ Arguments:
 | `-O` | `--over-limit` |  | With -a -T: only names longer than max_name_length |
 | `-e` | `--engine` | `TEXT` | Adopt an unmanaged session using this client's adapter |
 | `-C` | `--source` | `DIRECTORY` | Unmanaged session workspace |
+| `-l` | `--slug-approval` | `TASK` | As in `ai c`: the task that approves a slug in NEW  [default: ""] |
 | `-h` | `--help` |  | Show this message and exit. |
 
 ## ai migrate-transcript
@@ -1152,6 +1171,7 @@ Arguments:
 | `-p` | `--project` | `TEXT` | Project to open on remote server (directory name, e.g. 'myproject', 'webapp')  [default: ""] |
 | `-m` | `--remote-machine` | `TEXT` | Remote-machine alias to use with -R/--remote  [default: ""] |
 | `-A` | `--split` |  | Start the session detached and attach it in a vertical iTerm2 split of this pane, keeping the focus here (macOS iTerm2; elsewhere the session is only started detached) |
+| `-l` | `--slug-approval` | `TASK` | The task that quotes the owner's approval of a descriptive slug in NAME; an AI session needs it, a person at a terminal does not  [default: ""] |
 | `-O` | `--new-session-override` | `REASON` | Start a new session although a reusable one exists for this repo; REASON says why and is recorded  [default: ""] |
 | `-R` | `--remote` |  | Run session on the default remote machine |
 | `-S` | `--session-names` |  | Use a first name for this launch |
@@ -1931,7 +1951,7 @@ Check this host's registered sessions against tmux, checkouts, transcripts, hear
 ai sessions publish [OPTIONS]
 ```
 
-Publish a session snapshot to the configured repo. A missing snapshot or a changed publication host ID publishes immediately. Other updates wait for the debounce window.
+Publish a session snapshot to the configured repo. A missing snapshot or a changed publication host ID publishes immediately. Other updates wait for the debounce window. An unchanged snapshot is published again after `heartbeat_seconds` (10 minutes by default), and `ai sessions list` marks a snapshot stale after 2.5 times that.
 
 | Short | Long | Value | Description |
 |---|---|---|---|
@@ -2541,6 +2561,7 @@ Machine-to-machine actions the session scripts, hooks and remote launches run. T
 | `ai internal get-version` | Print the installed ai-cli-utils version |
 | `ai internal name-codex-session <tmux_session> <ai_name> [-p\|--prompt-file FILE] \| -f\|--fifo FIFO <ai_name>` | Name a new Codex session, reporting into the launch log |
 | `ai internal notify <session_id> <message>` | Send a desktop notification for a session |
+| `ai internal announce-sessions` | Run the session start command for every agent already running |
 | `ai internal open-vscode-remote <authority> <absolute_path> [line]` | Open a file on a remote host in VS Code |
 | `ai internal prepare-project-env <directory> [<tmux_session>]` | Approve and load the project's direnv environment before a session starts |
 | `ai internal progress <tag> <operation> <terminal\|plain> <attempt> <started> <reason>` | Print one progress line for a step a session script is retrying |
@@ -2556,6 +2577,7 @@ Machine-to-machine actions the session scripts, hooks and remote launches run. T
 | `ai internal resolve-background-target <cwd> <ai_name> [<tmux_session>] [--resume-follows] [--prompted] [--defer-hold-warning] [--session-id=UUID] [--held-seconds=N] [--hold-attempt=N] [--relaunch-started-at=SECONDS]` | Print the background session a launch should attach to, or exit with the hold or stopped status |
 | `ai internal resolve-chief-session [--machine-key KEY] [--fm-home DIR] [--name NAME]` | Print the running firstmate session as JSON, or exit 1 when none runs here |
 | `ai internal resolve-codex-display` | Print the display variables a Codex session needs |
+| `ai internal resolve-pi-session <cwd> <ai_name>` | Print the Pi session id a session opens |
 | `ai internal resolve-codex-session <ai_name>` | Print the Codex thread a session resumes |
 | `ai internal resolve-continue-target <cwd> <ai_name> [--restart]` | Print the Claude Code transcript a resume or restart continues |
 | `ai internal resolve-host-env` | Print where the host environment came from, and the host name |

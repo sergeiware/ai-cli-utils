@@ -71,6 +71,7 @@ def _session_command(engine: str):
         take_over=False,
         firstmate=False,
         new_session_override="",
+        slug_approval="",
     ):
         if remote_machine and not remote:
             raise click.UsageError("--remote-machine requires -R/--remote")
@@ -196,6 +197,7 @@ def _session_command(engine: str):
                 take_over=take_over,
                 firstmate=firstmate,
                 new_session_override=new_session_override,
+                slug_approval=slug_approval,
             )
         except Exception as exc:
             launch_log.record_exception(exc)
@@ -335,6 +337,16 @@ def _session_options(func):
         default="",
         metavar="REASON",
         help=("Start a new session although a reusable one exists for this repo; REASON says why and is recorded"),
+    )(func)
+    func = click.option(
+        "-l",
+        "--slug-approval",
+        default="",
+        metavar="TASK",
+        help=(
+            "The task that quotes the owner's approval of a descriptive slug in NAME; "
+            "an AI session needs it, a person at a terminal does not"
+        ),
     )(func)
     func = click.option(
         *_session_identity.SPLIT_OPTS,

@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -698,13 +699,12 @@ def test_given_a_session_with_no_state_file_yet_when_the_slot_turns_then_it_stil
 
 
 def stub_check_world(monkeypatch, tmp_path, read):
-    """Every collaborator of the guarded check except the transcript read is a pass."""
+    """Isolate the guarded check's process and state dependencies."""
     from contextlib import nullcontext
 
     for gate in ("managed_gate", "boot_recipe_gate", "activation_gate", "descendants_gate"):
         monkeypatch.setattr(restart, gate, lambda *args: None)
-    monkeypatch.setattr(restart, "idle_gate", lambda record, rows, settings: None)
-    monkeypatch.setattr(restart, "context_gate", lambda rows, settings: True)
+    monkeypatch.setattr(restart.psutil, "Process", lambda pid: SimpleNamespace(create_time=lambda: 0, cmdline=list))
     monkeypatch.setattr(restart, "transcript_path", lambda record: tmp_path / "transcript.jsonl")
     monkeypatch.setattr(restart, "transcript_tail", read)
     monkeypatch.setattr(restart, "_pane", lambda record: ("session", "%1"))
@@ -717,14 +717,26 @@ def stub_check_world(monkeypatch, tmp_path, read):
 
 def test_given_a_guarded_check_when_it_runs_then_the_transcript_is_read_once_for_both_gates(monkeypatch, tmp_path):
     reads = []
-    stub_check_world(
-        monkeypatch,
-        tmp_path,
-        lambda path, since=None, incremental=False, retention_days=0: reads.append(incremental) or [{"type": "user"}],
-    )
+
+    def read(path, since=None, incremental=False, retention_days=0):
+        reads.append(incremental)
+        return [
+            {
+                "type": "assistant",
+                "message": {
+                    "model": "claude-sonnet-4-6",
+                    "usage": {"input_tokens": 10_000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+                },
+            },
+            {"type": "system", "subtype": "turn_duration", "pendingBackgroundAgentCount": 0},
+        ]
+
+    stub_check_world(monkeypatch, tmp_path, read)
 
     report = restart._check(
-        {"cwd": str(tmp_path), "pid": 1}, config.read_restart_config(config.load_config()), {"inject": ["x"]}
+        {"cwd": str(tmp_path), "pid": 1, "status": "idle", "statusUpdatedAt": 0},
+        config.read_restart_config(config.load_config()),
+        {"inject": ["x"]},
     )
 
     assert reads == [True]

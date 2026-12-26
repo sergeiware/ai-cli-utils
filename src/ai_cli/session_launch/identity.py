@@ -271,9 +271,10 @@ def _resolve_session_identity(
     except session_title.TitleError as exc:
         _naming_exit(reporter, str(exc), 2)
     clean = _session._slot_name(name, naming_prefix)
+    checked_elsewhere = is_remote and (clean.isdigit() or firstmate)
     if not settings["enabled"].value and not naming.custom:
         existing = (is_remote and name.startswith(f"{engine}-")) or (
-            _session._is_explicit_slot(clean) and (is_remote or slot_held(clean))
+            _session._is_explicit_slot(clean) and (checked_elsewhere or slot_held(clean))
         )
         if not existing:
             _naming_exit(
@@ -333,7 +334,7 @@ def _resolve_session_identity(
         return name, title
 
     if positional.kind == "slot" and not naming.custom:
-        if not is_remote and not slot_held(clean):
+        if not checked_elsewhere and not slot_held(clean):
             _naming_exit(
                 reporter,
                 f"no session holds index {clean}, and a new session takes a first name, never an index. "

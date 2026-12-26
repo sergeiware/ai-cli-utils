@@ -25,6 +25,7 @@ from test_cli import tmux_available  # noqa: F401
 
 from ai_cli import name_registry as reg
 from ai_cli import session_naming
+from ai_cli.canonical_worktrees import register_canonical_worktree
 from ai_cli.codex_session import EVENT_COMPLETION_OPTIONS
 from ai_cli.transport import REMOTE_LAUNCH_REFUSED_EXIT
 
@@ -67,9 +68,9 @@ class Env:
             "worktree": f".worktrees/{title}",
             "reserved_at": "2026-11-10T19:22:38Z",
         }
-        self.fleet.registry.transact(
-            lambda snapshot: reg.Change({f"names/{name}.json": (json.dumps(row) + "\n").encode()}, f"reserve {name}")
-        )
+        registry = self.fleet.registry
+        change = reg.Change({f"names/{name}.json": (json.dumps(row) + "\n").encode()}, f"reserve {name}")
+        registry._push(registry._commit(registry.snapshot().tip, change))
 
 
 @pytest.fixture
@@ -436,3 +437,51 @@ def test_given_an_unreachable_remote_host_when_a_remote_resume_asks_it_then_it_r
     assert code == 1
     assert not handoff.called
     assert "Connection refused" in err
+
+
+@pytest.mark.parametrize("record_at", ["repo", "linked_worktree"])
+def test_given_a_recorded_session_when_resumed_from_an_unregistered_folder_then_it_relaunches_it(
+    env, tmp_path, monkeypatch, record_at
+):
+    title = f"{STEM}-ada"
+    env.reserve("ada", title)
+    if record_at == "repo":
+        recorded = env.worktree(title)
+    else:
+        git(
+            env.repo,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "b",
+        )
+        recorded = env.repo / ".worktrees" / title
+        git(env.repo, "worktree", "add", "-q", "-b", f"wt-{title}", str(recorded))
+    register_canonical_worktree(recorded, engine="c", session_name=title)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    code, _out, err = run_cli(["ai", "c", title, "--resume"])
+
+    assert env.created == [title], err
+    assert code == WORKTREE_STOP, err
+
+
+def test_given_no_record_of_the_name_when_resumed_from_an_unregistered_folder_then_it_still_refuses(
+    env, tmp_path, monkeypatch
+):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    code, out, err = run_cli(["ai", "c", f"{STEM}-nobody", "--resume"])
+
+    assert env.created == []
+    assert code == 1, err
+    assert "no task prefix is registered" in (out + err).lower()

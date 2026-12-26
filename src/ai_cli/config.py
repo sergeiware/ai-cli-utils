@@ -1072,25 +1072,38 @@ SESSION_REGISTER_PLACEHOLDER = "{client}"
 DEFAULT_SESSION_REGISTER_TIMEOUT = 15.0
 
 
+SESSION_REGISTER_COMMANDS = {
+    "command": (SESSION_REGISTER_PLACEHOLDER,),
+    "start_command": ("{name}", "{pid}"),
+    "exit_command": ("{name}",),
+}
+
+
 def read_session_register_config(config: dict) -> dict | None:
-    """``[session_register]``: the optional command for a confirmed Codex or agy launch.
+    """``[session_register]``: the optional commands that tell a registry about agent sessions.
 
     Raises ``ValueError`` for a setting that is present but unusable.
     """
     section = config.get("session_register", {})
     if not isinstance(section, dict):
         raise ValueError("session_register must be a table")
-    command = section.get("command")
-    if command is None or command == []:
+    commands = {}
+    for key, required in SESSION_REGISTER_COMMANDS.items():
+        command = section.get(key)
+        if command is None or command == []:
+            continue
+        if not isinstance(command, list) or not all(isinstance(word, str) and word for word in command):
+            raise ValueError(f"invalid session_register.{key}: use a list of non-empty strings")
+        for placeholder in required:
+            if not any(placeholder in word for word in command):
+                raise ValueError(f"invalid session_register.{key}: no argument contains {placeholder}")
+        commands[key] = command
+    if not commands:
         return None
-    if not isinstance(command, list) or not all(isinstance(word, str) and word for word in command):
-        raise ValueError("invalid session_register.command: use a list of non-empty strings")
-    if not any(SESSION_REGISTER_PLACEHOLDER in word for word in command):
-        raise ValueError(f"invalid session_register.command: no argument contains {SESSION_REGISTER_PLACEHOLDER}")
     timeout = section.get("timeout_seconds", DEFAULT_SESSION_REGISTER_TIMEOUT)
     if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("invalid session_register.timeout_seconds: use a positive number")
-    return {"command": command, "timeout_seconds": float(timeout)}
+    return {**commands, "timeout_seconds": float(timeout)}
 
 
 DEFAULT_STALE_REF_LOCK_TIMEOUT = 180.0
@@ -1513,8 +1526,15 @@ stale_session_timeout = 15
 ## a shell, and its output is captured. A failure or timeout prints one warning line
 ## and the session starts unregistered. Unset: nothing runs.
 # command = ["register-session", "--client", "{client}"]
-## Seconds the command may run before it is stopped. Default 15.
+## Seconds each command may run before it is stopped. Default 15.
 # timeout_seconds = 15
+## Run each time the launcher starts an agent process, for every client. "{name}" is the
+## session name, "{client}" one of claude, codex, agy or pi, "{pid}" the agent process,
+## "{session_id}" the client's own session id and "{pane}" the tmux pane. An argument whose
+## placeholder has no value is left out, so write an optional one as "--pane={pane}".
+# start_command = ["register-session", "up", "{name}", "--client", "{client}", "--pid", "{pid}", "--pane={pane}"]
+## Run when a session ends for good: a manual exit, not a restart, reboot or wind-down.
+# exit_command = ["register-session", "retire", "{name}"]
 
 [stale_ref_lock]
 ## A command that proves a stale git ref lock may be deleted, and deletes it. Before a launch
@@ -1595,6 +1615,10 @@ repo = ""
 remote = "origin"
 ref_prefix = "refs/heads/fleet-sessions/"
 debounce_seconds = 60
+## Seconds after which an unchanged snapshot is published again, so readers can
+## tell a quiet host from a silent one. A listed snapshot older than 2.5 times this
+## is marked stale. 0 turns the republish off and marks after 7 days.
+heartbeat_seconds = 600
 host = ""
 
 [session_registry]
@@ -1638,6 +1662,13 @@ inactive = ["stale", "exited", "stopped", "unknown"]
 # busy_command = ""
 ## Login shell that runs busy_command on the peer.
 # shell = "bash"
+
+[session_slug]
+## An AI session may not start a session whose name carries a descriptive slug, as in
+## myproject-box-review-alpha. -l/--slug-approval TASK allows one when this command, run
+## with `--task TASK --slug SLUG`, exits 0. Empty refuses every such launch. A person at a
+## terminal is never asked.
+# approval_command = []
 
 [stale_session_reaper]
 ## The independently supervised reaper evaluates candidates in observe mode by
@@ -1834,6 +1865,8 @@ boot = false
 # keyring_preflight = true
 ## Pass --restore-last-session so session-only cookies survive a restart.
 # restore_session = true
+## Append a list of browser flags. A value beginning with ~/ expands to the home directory.
+# extra_args = ["--load-extension=~/my-extension"]
 ## Pass --password-store=<value> to Chrome (for example gnome-libsecret); unset leaves Chrome to choose.
 # password_store = "gnome-libsecret"
 
@@ -1866,6 +1899,10 @@ boot = false
 ## template files that configuration mirrors from that repository. The shipped default
 ## is read from the package's copier-update.toml; set this to override it for one machine.
 # canonical_source_repo = "my-source-repo"
+## Standing task ID written as a "Beads:" line into each new update pull request,
+## per GitHub repository. A repository with no entry gets no line.
+# [copier_update.pr_tasks]
+# "owner/myproject" = "EXAMPLE-build"
 """
 
 
@@ -2592,7 +2629,6 @@ def get_canonical_source_repo() -> str:
     name = value.strip() if isinstance(value, str) else ""
     if name not in {".", ".."} and re.fullmatch(r"[^/\\:\x00]+", name):
         return name
-
     module_path = Path(__file__).resolve()
     defaults_path = module_path.parent / "data" / "copier-update.toml"
     if not defaults_path.is_file():
@@ -2600,6 +2636,22 @@ def get_canonical_source_repo() -> str:
         defaults_path = module_path.parents[2] / "config" / "copier-update.toml"
     with defaults_path.open("rb") as defaults:
         return tomllib.load(defaults)["copier_update"]["canonical_source_repo"]
+
+
+def get_copier_update_pr_task(repo: str) -> str | None:
+    """Read the standing task ID that ``[copier_update.pr_tasks]`` names for ``owner/repo``."""
+    section = load_config(read_only=True).get("copier_update")
+    tasks = section.get("pr_tasks") if isinstance(section, dict) else None
+    if tasks is None:
+        return None
+    if not isinstance(tasks, dict):
+        raise RuntimeError("[copier_update.pr_tasks] must be a table of owner/repo to task ID")
+    value = next((task for name, task in tasks.items() if name.lower() == repo.lower()), None)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+(?:\.[0-9]+)*", value.strip()):
+        raise RuntimeError(f"[copier_update.pr_tasks] entry for {repo} must be a single task ID")
+    return value.strip()
 
 
 def _find_project_dir(name: str, _home: Path | None = None) -> Path:

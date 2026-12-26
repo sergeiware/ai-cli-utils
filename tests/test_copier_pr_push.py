@@ -240,7 +240,7 @@ def test_given_ssh_host_alias_when_opening_pr_then_gh_repo_uses_resolved_hostnam
 
     assert pr.number == 7
     assert ssh_cmds and ssh_cmds[0][:3] == ["ssh", "-G", "--"]
-    assert gh_repos == ["github.com/example/myproject", "github.com/example/myproject"]
+    assert gh_repos == ["github.com/example/myproject"] * 3
 
 
 def test_given_ssh_lookup_failure_when_opening_pr_then_falls_back_to_alias_hostname(update_worktree):
@@ -267,7 +267,7 @@ def test_given_ssh_lookup_failure_when_opening_pr_then_falls_back_to_alias_hostn
         pr = _open_update_pr(wt_dir, "myproject", "https://example.com/project-template.git")
 
     assert pr.number == 7
-    assert gh_repos == ["gh-example-myproject/example/myproject", "gh-example-myproject/example/myproject"]
+    assert gh_repos == ["gh-example-myproject/example/myproject"] * 3
 
 
 def test_given_https_origin_when_opening_pr_then_ssh_is_not_called(update_worktree):
@@ -297,4 +297,4 @@ def test_given_https_origin_when_opening_pr_then_ssh_is_not_called(update_worktr
 
     assert pr.number == 7
     assert ssh_cmds == []
-    assert gh_repos == ["github.com/example/myproject", "github.com/example/myproject"]
+    assert gh_repos == ["github.com/example/myproject"] * 3

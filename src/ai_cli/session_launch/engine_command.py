@@ -93,13 +93,16 @@ def _bare_engine_command(
         live_pids = _pi_adopt.find_live_pi_pids(target_root, session_name=ai_name)
         if live_pids:
             raise _claude_resume._LivePiSessionError(ai_name, live_pids, target_root)
-        # Pi scopes its saved sessions to the current worktree, and --continue starts a
-        # fresh session when the worktree holds none, so every launch continues.
         # Pi's own default provider (google) is silently unready on
         # a fresh/typical setup, so an explicit --provider is required on every
         # launch -- omitting it makes pi fail (near-)silently on every attempt.
         pi_flags = _pi_session.launch_flags(pi_provider, pi_model, extra_args=extra_args)
-        return ["pi", "--continue", *pi_flags, "--name", ai_name, *extra_args]
+        resume_flags = (
+            []
+            if _pi_session.selects_session(extra_args)
+            else ["--session-id", _pi_session.session_id_for(ai_name, target_root)]
+        )
+        return ["pi", *resume_flags, *pi_flags, "--name", ai_name, *extra_args]
 
     if engine == "cx":
         # Codex has no launch-time name option: resume the thread this session's name
@@ -173,7 +176,7 @@ def _engine_display_name(engine: str) -> str:
 _WINDOWS_NO_TMUX = "no tmux runs here (on Windows: install psmux, or a tmux under WSL/MSYS2/Cygwin)"
 
 
-def _engine_script_from_meta(meta: dict, *, expected_session: str | None = None) -> str:
+def _engine_script_from_meta(meta: dict, *, expected_session: str | None = None, restart_model: str = "") -> str:
     """Regenerate a session's launch script from its persisted metadata.
 
     ``session-meta-<tmux_session>.json`` (written by the wrapper at start) carries
@@ -205,6 +208,7 @@ def _engine_script_from_meta(meta: dict, *, expected_session: str | None = None)
         agy_args=meta.get("agy_args"),
         agy_confined=bool(meta.get("agy_confined", False)),
         claude_args=meta.get("claude_args"),
+        restart_model=restart_model,
         codex_args=meta.get("codex_args"),
         pi_provider=meta.get("pi_provider", "openai-codex"),
         pi_model=meta.get("pi_model") or None,

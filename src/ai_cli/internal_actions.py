@@ -57,6 +57,7 @@ INTERNAL_ACTIONS: dict[str, InternalAction] = {
         "Name a new Codex session, reporting into the launch log",
     ),
     "notify": InternalAction("<session_id> <message>", "Send a desktop notification for a session"),
+    "announce-sessions": InternalAction("", "Run the session start command for every agent already running"),
     "open-vscode-remote": InternalAction(
         "<authority> <absolute_path> [line]", "Open a file on a remote host in VS Code"
     ),
@@ -97,6 +98,7 @@ INTERNAL_ACTIONS: dict[str, InternalAction] = {
         "Print the running firstmate session as JSON, or exit 1 when none runs here",
     ),
     "resolve-codex-display": InternalAction("", "Print the display variables a Codex session needs"),
+    "resolve-pi-session": InternalAction("<cwd> <ai_name>", "Print the Pi session id a session opens"),
     "resolve-codex-session": InternalAction("<ai_name>", "Print the Codex thread a session resumes"),
     "resolve-continue-target": InternalAction(
         "<cwd> <ai_name> [--restart]", "Print the Claude Code transcript a resume or restart continues"
