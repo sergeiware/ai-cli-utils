@@ -584,6 +584,29 @@ class TestSessionAutoUpdateRestart:
 
         execvp.assert_called_once_with("/usr/bin/ai", ["/usr/bin/ai", "c", "session-1"])
 
+    def test_given_a_path_without_ai_when_the_launch_updates_then_it_reexecs_the_ai_beside_its_interpreter(
+        self, tmp_path, monkeypatch
+    ):
+        suffix = ".exe" if sys.platform == "win32" else ""
+        own = tmp_path / "tool" / f"ai{suffix}"
+        own.parent.mkdir()
+        own.write_text("")
+        own.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+        monkeypatch.setattr(sys, "executable", str(own.with_name(f"python{suffix}")))
+        with (
+            patch("sys.argv", [str(own), "c", "session-1"]),
+            patch("ai_cli.config.load_config", return_value={}),
+            patch("ai_cli.session_cli.install.trigger_background_update"),
+            patch("ai_cli.self_update._auto_update_if_stale", return_value=True),
+            patch("ai_cli.session_launch.terminal._exec_handoff", side_effect=SystemExit(0)) as handoff,
+        ):
+            with pytest.raises(SystemExit):
+                cli()
+
+        program, argv = handoff.call_args.args
+        assert (Path(program), argv) == (own, [program, "c", "session-1"])
+
 
 # --- _deploy_cc_config_files copy path (185-194) ---
 

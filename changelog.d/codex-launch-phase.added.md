@@ -1,1 +1,1 @@
-- The Codex notification publisher command gets a `launch` phase for a session that does not attach, with the process id that becomes Codex.
+- The Codex notification publisher command gets a `launch` phase for a terminal session that does not attach, with the process id that becomes Codex.

@@ -1,0 +1,1 @@
+- A headless Codex session no longer prints `Session register skipped` at every start. Its notification publisher registers the session, so the confirmation step leaves that to it.

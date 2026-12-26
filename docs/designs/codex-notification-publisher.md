@@ -27,7 +27,9 @@ The code is `src/ai_cli/codex_publisher.py`, called from two places in a supervi
 - The launch trampoline, `python -m ai_cli.codex_session launch`, which reserves the slot
   record and then execs Codex, calls `attach` just before that exec. `attach` runs begin,
   starts the app-server as the trampoline's own child, runs running, and returns the TUI's
-  attach arguments, which replace `--no-daemon` in the exec'd command.
+  attach arguments, which replace `--no-daemon` in the exec'd command. A session without the
+  terminal UI has another engine, described in
+  [Detached Codex sessions without a terminal UI](codex-headless-sessions.md).
 - The session script's `_run_codex` starts `ai internal codex-publisher monitor` in the
   background just before the launch, as the script's own child. The trampoline hands it the
   record and engine through a per-launch file. After the launch returns, the script sends the
@@ -118,11 +120,13 @@ every phase child and the engine descend from it. `tmuxSession` and `paneId` are
 tmux. `worktreeRoot` is the checkout's top level and `repoRoot` the main checkout (the parent
 of git's common directory); outside git both are the working directory.
 
-**launch** is the one phase of a session that does not attach. When begin or running was not
+**launch** is the one phase of a terminal session that does not attach. When begin or running was not
 accepted, or no phase ran because this generation has none to run, the trampoline calls it just
 before it becomes Codex, so `enginePid` is its own pid. A publisher can then tell which run a
 later request comes from. The launcher waits at most 8 seconds and ignores the answer: Codex
 starts either way, and a publisher that does not know the phase refuses it.
+An unattached headless session has a shared daemon and its trampoline becomes a thread driver,
+not that daemon. It is not announced by this phase; identifying it needs a separate proof.
 
 ## The sequence
 
