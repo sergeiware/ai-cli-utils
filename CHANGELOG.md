@@ -17,6 +17,7 @@ Note: the Gemini CLI was deprecated; `ai g` now launches the Antigravity CLI (ag
 
 - An unchanged session snapshot is published again every 10 minutes (`heartbeat_seconds` under `[session_relaunch.publish]`), and `ai sessions list` marks a snapshot older than 25 minutes stale instead of one older than 7 days.
 - `ai cdp start --no-window` (`-W`) starts the browser with no startup window.
+- `[cdp] extra_args` appends browser flags to `ai cdp start` and expands `~/` in flag values.
 
 ### Fixed
 

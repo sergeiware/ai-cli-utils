@@ -1865,6 +1865,8 @@ boot = false
 # keyring_preflight = true
 ## Pass --restore-last-session so session-only cookies survive a restart.
 # restore_session = true
+## Append a list of browser flags. A value beginning with ~/ expands to the home directory.
+# extra_args = ["--load-extension=~/my-extension"]
 ## Pass --password-store=<value> to Chrome (for example gnome-libsecret); unset leaves Chrome to choose.
 # password_store = "gnome-libsecret"
 

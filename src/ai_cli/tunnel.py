@@ -682,6 +682,12 @@ def _cmd_cdp_start(
     profile: str | None = None,
     no_window: bool = False,
 ) -> None:
+    cdp_cfg = config.get("cdp", {})
+    extra_args = cdp_cfg.get("extra_args", [])
+    if not isinstance(extra_args, list) or any(not isinstance(arg, str) for arg in extra_args):
+        _out.error(Tag.TUNNEL, "start", "cdp.extra_args must be a list of strings")
+        sys.exit(1)
+
     state_dir = _cdp_state_dir(profile)
     pid_file = state_dir / f"cdp-{port}.pid"
     attestation_file = cdp_attestation_path(state_dir, port)
@@ -726,7 +732,6 @@ def _cmd_cdp_start(
         )
         sys.exit(1)
 
-    cdp_cfg = config.get("cdp", {})
     try:
         user_data_dir, profile_name, _profile_path, sentinel_path = _resolve_cdp_profile_paths(
             cdp_cfg, profile_directory, profile=profile
@@ -778,6 +783,11 @@ def _cmd_cdp_start(
     password_store = cdp_cfg.get("password_store")
     if password_store:
         chrome_args.append(f"--password-store={password_store}")
+    if sys.platform.startswith("linux"):
+        chrome_args.append(f"--class={cdp_cfg.get('wm_class', 'cdp-chrome')}")
+    for arg in extra_args:
+        flag, separator, value = arg.partition("=")
+        chrome_args.append(f"{flag}{separator}{Path(value).expanduser()}" if value.startswith("~/") else arg)
 
     state_dir.mkdir(parents=True, exist_ok=True)
     pid: int | None = None
@@ -792,7 +802,6 @@ def _cmd_cdp_start(
     else:
         popen_env = None
         if sys.platform.startswith("linux"):
-            chrome_args.append(f"--class={cdp_cfg.get('wm_class', 'cdp-chrome')}")
             popen_env = {**os.environ, **launch_env}
         proc = subprocess.Popen(
             [chrome, *chrome_args],
