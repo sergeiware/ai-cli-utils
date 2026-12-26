@@ -1918,6 +1918,10 @@ boot = false
 ## template files that configuration mirrors from that repository. The shipped default
 ## is read from the package's copier-update.toml; set this to override it for one machine.
 # canonical_source_repo = "my-source-repo"
+## Standing task ID written as a "Beads:" line into each new update pull request,
+## per GitHub repository. A repository with no entry gets no line.
+# [copier_update.pr_tasks]
+# "owner/myproject" = "EXAMPLE-build"
 """
 
 
@@ -2644,7 +2648,6 @@ def get_canonical_source_repo() -> str:
     name = value.strip() if isinstance(value, str) else ""
     if name not in {".", ".."} and re.fullmatch(r"[^/\\:\x00]+", name):
         return name
-
     module_path = Path(__file__).resolve()
     defaults_path = module_path.parent / "data" / "copier-update.toml"
     if not defaults_path.is_file():
@@ -2652,6 +2655,22 @@ def get_canonical_source_repo() -> str:
         defaults_path = module_path.parents[2] / "config" / "copier-update.toml"
     with defaults_path.open("rb") as defaults:
         return tomllib.load(defaults)["copier_update"]["canonical_source_repo"]
+
+
+def get_copier_update_pr_task(repo: str) -> str | None:
+    """Read the standing task ID that ``[copier_update.pr_tasks]`` names for ``owner/repo``."""
+    section = load_config(read_only=True).get("copier_update")
+    tasks = section.get("pr_tasks") if isinstance(section, dict) else None
+    if tasks is None:
+        return None
+    if not isinstance(tasks, dict):
+        raise RuntimeError("[copier_update.pr_tasks] must be a table of owner/repo to task ID")
+    value = next((task for name, task in tasks.items() if name.lower() == repo.lower()), None)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+(?:\.[0-9]+)*", value.strip()):
+        raise RuntimeError(f"[copier_update.pr_tasks] entry for {repo} must be a single task ID")
+    return value.strip()
 
 
 def _find_project_dir(name: str, _home: Path | None = None) -> Path:

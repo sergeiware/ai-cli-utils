@@ -680,3 +680,7 @@ boot = false
 ## template files that configuration mirrors from that repository. The shipped default
 ## is read from the package's copier-update.toml; set this to override it for one machine.
 # canonical_source_repo = "my-source-repo"
+## Standing task ID written as a "Beads:" line into each new update pull request,
+## per GitHub repository. A repository with no entry gets no line.
+# [copier_update.pr_tasks]
+# "owner/myproject" = "EXAMPLE-build"

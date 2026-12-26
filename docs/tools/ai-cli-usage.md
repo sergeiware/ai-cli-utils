@@ -89,6 +89,7 @@ section of the [CLI reference](../reference/cli.md).
 |---|---|
 | [`ai add-name`](../reference/cli.md#ai-add-name) | Session names: add a name to the name database without a prompt |
 | [`ai adopt-session`](../reference/cli.md#ai-adopt-session) | Register a session started outside `ai` for managed resume. |
+| [`ai assign-session-ids`](../reference/cli.md#ai-assign-session-ids) | Session names: give every existing registry row the current row schema and a permanent session id, in one transaction; a second run finds nothing to assign |
 | [`ai attach`](../reference/cli.md#ai-attach) | Attach to a tmux session by name |
 | [`ai audit-sessions`](../reference/cli.md#ai-audit-sessions) | Survey titled Claude Code sessions fleet-wide and report which `ai c <n>` cannot resume |
 | [`ai backfill-trust`](../reference/cli.md#ai-backfill-trust) | Register Claude Code workspace trust for every repo under a root (fixes 'workspace has not been trusted' permission drops, GH #72896) |
@@ -1290,6 +1291,11 @@ and direct updates skip the files that the template mirrors from that repository
 line lists the skipped paths and the reason. Other projects still receive the template copies. If
 the command cannot read the mapping, `ai copier-update` prints one warning and continues without
 mirror exclusions.
+
+When an update goes through a pull request, a `[copier_update.pr_tasks]` entry for the
+repository (`"owner/repo" = "TASK-ID"`) adds a `Beads: TASK-ID` line to the body. Opening a new
+update pull request closes the older open `copier-update/*` pull requests the job opened in
+that repository.
 
 Isolated updates normally push to `main`. If the fleet project registry lists `main` in
 `gated_branches`, the command goes straight to the pull request route. It does the same when
