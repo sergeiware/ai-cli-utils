@@ -1,0 +1,1 @@
+- Resuming a Codex session that sat idle for days keeps its model and reasoning effort. Codex compresses the history of an idle session, and the launcher read only uncompressed files.

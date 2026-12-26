@@ -886,28 +886,50 @@ def warn_unrestored_model(extra_args: list[str]) -> None:
         )
 
 
+def _rollout_lines(path: Path) -> Iterator[str]:
+    """Yield a rollout's lines; Codex compresses an idle rollout to ``.jsonl.zst``.
+
+    Raises OSError, EOFError or UnicodeError for an unreadable file, and OSError when this Python has no zstd.
+    """
+    if path.suffix != ".zst":
+        with path.open(encoding="utf-8") as stream:
+            yield from stream
+        return
+    try:
+        from compression import zstd
+    except ImportError as exc:
+        raise OSError(f"this Python cannot read {path.name}") from exc
+    try:
+        with zstd.open(path, "rt", encoding="utf-8") as stream:
+            yield from stream
+    except zstd.ZstdError as exc:
+        raise OSError(f"cannot decompress {path.name}") from exc
+
+
 def resume_model_flags(thread_id: str, extra_args: list[str]) -> list[str]:
     """Recover the last recorded turn's model settings for this exact thread."""
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", thread_id):
         warn_unrestored_model(extra_args)
         return []
-    paths = list((codex_home() / "sessions").rglob(f"rollout-*{thread_id}.jsonl"))
+    sessions = codex_home() / "sessions"
+    paths = list(sessions.rglob(f"rollout-*{thread_id}.jsonl")) or list(
+        sessions.rglob(f"rollout-*{thread_id}.jsonl.zst")
+    )
     if len(paths) != 1:
         warn_unrestored_model(extra_args)
         return []
     latest = None
     try:
-        with paths[0].open(encoding="utf-8") as stream:
-            for line in stream:
-                try:
-                    event = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(event, dict) and event.get("type") == "turn_context":
-                    payload = event.get("payload")
-                    if isinstance(payload, dict):
-                        latest = payload
-    except (OSError, UnicodeError):
+        for line in _rollout_lines(paths[0]):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "turn_context":
+                payload = event.get("payload")
+                if isinstance(payload, dict):
+                    latest = payload
+    except (OSError, EOFError, UnicodeError):
         warn_unrestored_model(extra_args)
         return []
     if latest is None:

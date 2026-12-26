@@ -86,6 +86,27 @@ def test_given_thread_history_when_bare_resuming_then_latest_model_and_effort_ar
     assert 'model_reasoning_effort="high"' in result
 
 
+@pytest.mark.parametrize("readable", [True, False])
+def test_given_compressed_history_when_resuming_then_model_is_restored_or_loss_is_visible(
+    tmp_path, monkeypatch, capsys, readable
+):
+    zstd = pytest.importorskip("compression.zstd")
+    home = tmp_path / "codex"
+    path = home / "sessions" / "rollout-11111111-1111-1111-1111-111111111111.jsonl.zst"
+    path.parent.mkdir(parents=True)
+    turn = {"type": "turn_context", "payload": {"model": "saved-model", "effort": "high"}}
+    data = zstd.compress(json.dumps(turn).encode() + b"\n")
+    path.write_bytes(data if readable else data[:-4])
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setattr(codex_session, "find_thread", lambda _: "11111111-1111-1111-1111-111111111111")
+    monkeypatch.setattr(codex_session, "exclusive_process_flags", list)
+    result = engine_command._bare_engine_command("cx", "test-session", tmp_path, None, "", [])
+    assert "resume" in result
+    assert ("saved-model" in result) is readable
+    assert ('model_reasoning_effort="high"' in result) is readable
+    assert ("could not restore" in capsys.readouterr().err.lower()) is not readable
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Codex writer exec is deliberately refused on Windows")
 def test_given_thread_history_when_tmux_resuming_then_explicit_model_wins(tmp_path, monkeypatch):
     monkeypatch.setenv(codex_session.SLOT_RECORD_ENV, "fixture")
