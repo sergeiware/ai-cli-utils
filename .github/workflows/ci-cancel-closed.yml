@@ -1,14 +1,16 @@
 name: Cancel CI of a closed pull request
 
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
+  delete:
 
 permissions:
   contents: read
 
 jobs:
   cancel:
+    if: github.event_name == 'pull_request'
     runs-on: ${{ github.run_attempt > 1 && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_FALLBACK_RUNS_ON || '{}')[format('{0}-{1}-linux', github.run_id, github.run_attempt)] || 'ubuntu-latest' }}
     strategy:
       matrix:
@@ -24,3 +26,28 @@ jobs:
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
           echo "DOLT_ROOT_PATH=$RUNNER_TEMP/dolt-root" >> "$GITHUB_ENV"
       - run: echo "Ended the running ${{ matrix.workflow }} run of this pull request, if there was one."
+
+  cancel-deleted-branch:
+    if: github.event_name == 'delete' && github.event.ref_type == 'branch'
+    runs-on: ${{ github.run_attempt > 1 && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_FALLBACK_RUNS_ON || '{}')[format('{0}-{1}-linux', github.run_id, github.run_attempt)] || 'ubuntu-latest' }}
+    permissions:
+      actions: write
+    steps:
+      - name: Use a job-scoped home on a self-hosted runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$RUNNER_TEMP/home" "$RUNNER_TEMP/dolt-root"
+          echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          echo "DOLT_ROOT_PATH=$RUNNER_TEMP/dolt-root" >> "$GITHUB_ENV"
+      - name: Cancel the unfinished pull request runs of the deleted branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.ref }}
+        run: |
+          set -o pipefail
+          gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs" -f branch="$BRANCH" -f event=pull_request -f per_page=100 \
+            --jq '.workflow_runs[] | select(.status != "completed" and .head_repository.full_name == env.GITHUB_REPOSITORY) | "\(.id) \(.name)"' |
+            while read -r id name; do
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" --silent && echo "Cancelled $name, run $id" ||
+                echo "$name, run $id, had already ended"
+            done
